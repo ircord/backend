@@ -92,6 +92,7 @@ type MultilineLimits struct {
 	MaxLines int `json:"maxLines" minimum:"1" maximum:"100"`
 }
 type Capabilities struct {
+	Voice      bool                  `json:"voice,omitempty" doc:"This instance supports server-wide voice rooms for signed-in accounts."`
 	Parties    *PartyCapability      `json:"parties,omitempty" doc:"Application party service availability for this account; distinct from IRC network features."`
 	Upload     *UploadCapability     `json:"upload,omitempty" doc:"Application upload service availability and limits; distinct from IRC network features."`
 	Moderation *ModerationCapability `json:"moderation,omitempty" doc:"Present when the signed-in account is a server owner who can delete other people's channel messages and mark bots on one network."`
@@ -104,6 +105,11 @@ type Capabilities struct {
 type BotCapability struct {
 	CanCreate bool `json:"canCreate" doc:"Whether adding a bot may create an account that doesn't exist yet: sign-up is on and needs no registration key, or the account is a server owner."`
 	MaxBots   int  `json:"maxBots" doc:"How many bots one account can manage."`
+}
+
+type VoiceRosterEvent struct {
+	V    int    `json:"v" enum:"1"`
+	Type string `json:"type" enum:"voice.updated"`
 }
 
 // ThemeCapability carries the operator's choices for personal themes.
