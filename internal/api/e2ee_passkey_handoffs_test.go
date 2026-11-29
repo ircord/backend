@@ -91,6 +91,13 @@ func TestE2EEPasskeyHandoffsOverHTTP(t *testing.T) {
 	if second := create(key.id); second.ID == h.ID || bytes.Equal(second.Secret, h.Secret) {
 		t.Fatal("hand-offs share an ID or secret")
 	}
+	// The app learns the credential ID before it opens the sealed result.
+	if want := base64.RawURLEncoding.EncodeToString(key.credential.ID); h.CredentialID != want {
+		t.Fatalf("credential ID %q, want %q", h.CredentialID, want)
+	}
+	if got := create(other.id).CredentialID; got != base64.RawURLEncoding.EncodeToString(other.credential.ID) {
+		t.Fatalf("second passkey's credential ID %q", got)
+	}
 
 	// The challenge allows only the hand-off's passkey.
 	options := challenge(browser, h.ID)

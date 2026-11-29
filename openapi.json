@@ -4153,6 +4153,10 @@
             "readOnly": true,
             "type": "string"
           },
+          "credentialId": {
+            "description": "The passkey's WebAuthn credential ID, base64url without padding, as allowCredentials lists it. Open the sealed result with it.",
+            "type": "string"
+          },
           "expiresAt": {
             "description": "After this the page can no longer take the secret.",
             "format": "date-time",
@@ -4175,6 +4179,7 @@
         "required": [
           "id",
           "passkeyId",
+          "credentialId",
           "secret",
           "expiresAt"
         ],

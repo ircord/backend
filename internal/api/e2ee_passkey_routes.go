@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"time"
 
@@ -82,10 +83,11 @@ type E2EEPasskeyHandoffInput struct {
 }
 
 type E2EEPasskeyHandoff struct {
-	ID        string    `json:"id" doc:"Give this to the browser page; it is not secret."`
-	PasskeyID string    `json:"passkeyId" doc:"The passkey the hand-off is for."`
-	Secret    []byte    `json:"secret" doc:"32 random bytes. Keep them in the app: the page takes them from the server with an assertion of the passkey and seals them into its result, which shows the app that page made it."`
-	ExpiresAt time.Time `json:"expiresAt" doc:"After this the page can no longer take the secret."`
+	ID           string    `json:"id" doc:"Give this to the browser page; it is not secret."`
+	PasskeyID    string    `json:"passkeyId" doc:"The passkey the hand-off is for."`
+	CredentialID string    `json:"credentialId" doc:"The passkey's WebAuthn credential ID, base64url without padding, as allowCredentials lists it. Open the sealed result with it."`
+	Secret       []byte    `json:"secret" doc:"32 random bytes. Keep them in the app: the page takes them from the server with an assertion of the passkey and seals them into its result, which shows the app that page made it."`
+	ExpiresAt    time.Time `json:"expiresAt" doc:"After this the page can no longer take the secret."`
 }
 
 type E2EEPasskeyHandoffTakeInput struct {
@@ -193,7 +195,7 @@ func (s *Server) registerE2EEPasskeys() {
 			if err != nil {
 				return nil, e2eeFailure(err)
 			}
-			return &Output[E2EEPasskeyHandoff]{Body: E2EEPasskeyHandoff{ID: h.ID, PasskeyID: h.Passkey, Secret: h.Secret, ExpiresAt: h.ExpiresAt}}, nil
+			return &Output[E2EEPasskeyHandoff]{Body: E2EEPasskeyHandoff{ID: h.ID, PasskeyID: h.Passkey, CredentialID: base64.RawURLEncoding.EncodeToString(h.CredentialID), Secret: h.Secret, ExpiresAt: h.ExpiresAt}}, nil
 		})
 
 	huma.Register(s.API, op("e2ee-passkey-handoff-challenge", "POST", "/api/v1/e2ee/passkey-handoffs/{handoffId}/challenge", "Start taking a passkey hand-off's secret",

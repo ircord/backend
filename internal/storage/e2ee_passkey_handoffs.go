@@ -25,10 +25,11 @@ const (
 
 // E2EEPasskeyHandoff is a hand-off's ID, secret and the passkey it is for.
 type E2EEPasskeyHandoff struct {
-	ID        string
-	Passkey   string
-	Secret    []byte
-	ExpiresAt time.Time
+	ID           string
+	Passkey      string
+	CredentialID []byte
+	Secret       []byte
+	ExpiresAt    time.Time
 }
 
 // CreateE2EEPasskeyHandoff makes a hand-off with a random ID and secret for
@@ -65,6 +66,9 @@ func (s *Store) CreateE2EEPasskeyHandoff(owner, passkey string) (E2EEPasskeyHand
 	result, err := tx.Exec("INSERT INTO e2ee_passkey_handoffs(id,owner,passkey,secret,created_ns) SELECT ?,owner,id,?,? FROM passkeys WHERE id=? AND owner=?",
 		h.ID, h.Secret, now.UnixNano(), passkey, owner)
 	if err = oneRow(result, err); err != nil {
+		return E2EEPasskeyHandoff{}, err
+	}
+	if err = tx.QueryRow("SELECT credential_id FROM passkeys WHERE id=? AND owner=?", passkey, owner).Scan(&h.CredentialID); err != nil {
 		return E2EEPasskeyHandoff{}, err
 	}
 	return h, tx.Commit()
