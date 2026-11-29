@@ -19,6 +19,9 @@ type StoredPasskey struct {
 	CredentialID      []byte
 	Credential        []byte
 	CreatedAt, UsedAt time.Time
+	// Wrapped reports that the passkey has an encryption wrap, so it can add devices to
+	// the account's encrypted chats.
+	Wrapped bool
 }
 
 // AddPasskey saves a new passkey for an account, while the session that added it is still
@@ -63,7 +66,7 @@ func (s *Store) AddPasskey(p StoredPasskey, session string, limit int) error {
 func scanPasskey(scan func(...any) error) (StoredPasskey, error) {
 	var p StoredPasskey
 	var created, used int64
-	if err := scan(&p.ID, &p.Owner, &p.CredentialID, &p.Credential, &p.Name, &created, &used); err != nil {
+	if err := scan(&p.ID, &p.Owner, &p.CredentialID, &p.Credential, &p.Name, &created, &used, &p.Wrapped); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return p, ErrNotFound
 		}
@@ -76,11 +79,11 @@ func scanPasskey(scan func(...any) error) (StoredPasskey, error) {
 	return p, nil
 }
 
-const passkeyColumns = "id,owner,credential_id,credential,name,created_ns,last_used_ns"
+const passkeyColumns = "p.id,p.owner,p.credential_id,p.credential,p.name,p.created_ns,p.last_used_ns,EXISTS(SELECT 1 FROM e2ee_passkey_wraps w WHERE w.passkey=p.id)"
 
 // Passkeys lists an account's passkeys, oldest first.
 func (s *Store) Passkeys(owner string) ([]StoredPasskey, error) {
-	rows, err := s.DB.Query("SELECT "+passkeyColumns+" FROM passkeys WHERE owner=? ORDER BY created_ns, id", owner)
+	rows, err := s.DB.Query("SELECT "+passkeyColumns+" FROM passkeys p WHERE p.owner=? ORDER BY p.created_ns, p.id", owner)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +101,7 @@ func (s *Store) Passkeys(owner string) ([]StoredPasskey, error) {
 
 // PasskeyByCredentialID finds the passkey an authenticator presented, on a live account.
 func (s *Store) PasskeyByCredentialID(credentialID []byte) (StoredPasskey, error) {
-	return scanPasskey(s.DB.QueryRow("SELECT p.id,p.owner,p.credential_id,p.credential,p.name,p.created_ns,p.last_used_ns FROM passkeys p JOIN accounts a ON a.id=p.owner WHERE p.credential_id=? AND a.deleted=0", credentialID).Scan)
+	return scanPasskey(s.DB.QueryRow("SELECT "+passkeyColumns+" FROM passkeys p JOIN accounts a ON a.id=p.owner WHERE p.credential_id=? AND a.deleted=0", credentialID).Scan)
 }
 
 // UsePasskey records a sign-in with a passkey and its updated credential record.

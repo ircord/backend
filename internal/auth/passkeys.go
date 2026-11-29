@@ -58,6 +58,7 @@ type Passkey struct {
 	CreatedAt  time.Time  `json:"createdAt"`
 	LastUsedAt *time.Time `json:"lastUsedAt,omitempty" doc:"When the passkey last signed in or confirmed; absent if it never has."`
 	Synced     bool       `json:"synced" doc:"Whether the passkey can sync between devices, for example through a password manager."`
+	Encryption bool       `json:"encryption" doc:"Whether the passkey can add devices to your encrypted chats: one of your devices stored an encryption key sealed under it. Removing the passkey removes that too."`
 }
 type PasskeyList struct {
 	Passkeys []Passkey `json:"passkeys" nullable:"false"`
@@ -185,6 +186,14 @@ func (u passkeyUser) WebAuthnCredentials() []webauthn.Credential { return u.cred
 
 // PasskeysEnabled reports whether this server offers passkeys.
 func (s *Service) PasskeysEnabled() bool { return s.webauthn != nil }
+
+// PasskeyRPID returns the relying-party ID passkeys are bound to, or "" while passkeys are off.
+func (s *Service) PasskeyRPID() string {
+	if s == nil || s.webauthn == nil {
+		return ""
+	}
+	return s.webauthn.Config.RPID
+}
 
 // PasskeyNameProblem says what is wrong with a passkey name, or "" when it can be used.
 func PasskeyNameProblem(name string) string {
@@ -397,7 +406,7 @@ func (s *Service) recordUse(p storage.StoredPasskey, credential *webauthn.Creden
 }
 
 func passkeyView(p storage.StoredPasskey) Passkey {
-	v := Passkey{ID: p.ID, Name: p.Name, CreatedAt: p.CreatedAt}
+	v := Passkey{ID: p.ID, Name: p.Name, CreatedAt: p.CreatedAt, Encryption: p.Wrapped}
 	if !p.UsedAt.IsZero() {
 		used := p.UsedAt
 		v.LastUsedAt = &used
