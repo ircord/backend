@@ -423,6 +423,9 @@ func TestE2EEAccountDeletion(t *testing.T) {
 	if _, _, err := s.PutE2EERecord("alice", 1, 1, []byte("record")); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.CreateE2EEPasskeyHandoff("alice"); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.MarkDeleting("alice"); err != nil {
 		t.Fatal(err)
 	}
@@ -430,19 +433,20 @@ func TestE2EEAccountDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	for table, where := range map[string]string{
-		"e2ee_identities":    "owner='alice'",
-		"e2ee_devices":       "owner='alice'",
-		"e2ee_group_members": "owner='alice'",
-		"e2ee_pairs":         "owner_a='alice' OR owner_b='alice'",
-		"e2ee_conversations": "owner='alice' OR peer='alice'",
-		"e2ee_key_packages":  "owner='alice'",
-		"e2ee_welcomes":      "owner='alice'",
-		"e2ee_approvals":     "owner='alice'",
-		"e2ee_groups":        "id='solo'",
-		"e2ee_commits":       "group_id='solo'",
-		"e2ee_device_lists":  "owner='alice'",
-		"e2ee_passkey_wraps": "owner='alice'",
-		"e2ee_records":       "owner='alice'",
+		"e2ee_identities":       "owner='alice'",
+		"e2ee_devices":          "owner='alice'",
+		"e2ee_group_members":    "owner='alice'",
+		"e2ee_pairs":            "owner_a='alice' OR owner_b='alice'",
+		"e2ee_conversations":    "owner='alice' OR peer='alice'",
+		"e2ee_key_packages":     "owner='alice'",
+		"e2ee_welcomes":         "owner='alice'",
+		"e2ee_approvals":        "owner='alice'",
+		"e2ee_groups":           "id='solo'",
+		"e2ee_commits":          "group_id='solo'",
+		"e2ee_device_lists":     "owner='alice'",
+		"e2ee_passkey_wraps":    "owner='alice'",
+		"e2ee_records":          "owner='alice'",
+		"e2ee_passkey_handoffs": "owner='alice'",
 	} {
 		var n int
 		if err := s.DB.QueryRow("SELECT count(*) FROM " + table + " WHERE " + where).Scan(&n); err != nil || n != 0 {

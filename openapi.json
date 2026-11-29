@@ -4068,7 +4068,7 @@
             "type": "string"
           },
           "reset": {
-            "description": "Start fresh: replace a different existing identity key. This removes every device, key package, waiting Welcome, approval message, device list, passkey wrap and the account record of the old identity.",
+            "description": "Start fresh: replace a different existing identity key. This removes every device, key package, waiting Welcome, approval message, device list, passkey wrap, passkey hand-off and the account record of the old identity.",
             "type": "boolean"
           }
         },
@@ -4138,6 +4138,63 @@
         "required": [
           "devices",
           "elsewhere"
+        ],
+        "type": "object"
+      },
+      "E2EEPasskeyHandoff": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/E2EEPasskeyHandoff.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "After this the page can no longer read the secret.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "Give this to the browser page; it is not secret.",
+            "type": "string"
+          },
+          "secret": {
+            "contentEncoding": "base64",
+            "description": "32 random bytes. Keep them in the app: the page reads them from the server and seals them into its result, which shows the app that page made it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "secret",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "E2EEPasskeyHandoffSecret": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/E2EEPasskeyHandoffSecret.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "secret": {
+            "contentEncoding": "base64",
+            "description": "The 32 bytes the app received when it created the hand-off.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "secret"
         ],
         "type": "object"
       },
@@ -33220,7 +33277,7 @@
         ]
       },
       "put": {
-        "description": "The first device of an account publishes its identity public key. Publishing the same key again changes nothing. A different key is refused unless reset is set: then the old identity, its devices, key packages, waiting Welcomes, approval messages, device list, passkey wraps and account record are removed, and peers see the new key. Experimental; answers 404 while the server operator has not turned encryption on.",
+        "description": "The first device of an account publishes its identity public key. Publishing the same key again changes nothing. A different key is refused unless reset is set: then the old identity, its devices, key packages, waiting Welcomes, approval messages, device list, passkey wraps, passkey hand-offs and account record are removed, and peers see the new key. Experimental; answers 404 while the server operator has not turned encryption on.",
         "operationId": "publish-e2ee-identity",
         "requestBody": {
           "content": {
@@ -33370,6 +33427,315 @@
           }
         ],
         "summary": "Publish your identity key, or start fresh",
+        "tags": [
+          "Chat"
+        ]
+      }
+    },
+    "/api/v1/e2ee/passkey-handoffs": {
+      "post": {
+        "description": "Makes a single-use hand-off with a random secret, readable for 5 minutes. A desktop app makes one before it opens a browser page to turn a passkey on: the page, signed in to the same account, reads the secret and seals it into its result, so the app knows that page made it. 409 means this account has 8 unexpired hand-offs; wait for them to expire. Experimental; answers 404 while the server operator has not turned encryption on.",
+        "operationId": "create-e2ee-passkey-handoff",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/E2EEPasskeyHandoff"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "501": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Start a passkey hand-off",
+        "tags": [
+          "Chat"
+        ]
+      }
+    },
+    "/api/v1/e2ee/passkey-handoffs/{handoffId}/take": {
+      "post": {
+        "description": "Returns the secret of one of your account's hand-offs and removes the hand-off, so the secret can be read only once. Any session of the account can read it. 404 means the hand-off doesn't exist, expired, was already read, or belongs to another account. Experimental; answers 404 while the server operator has not turned encryption on.",
+        "operationId": "take-e2ee-passkey-handoff",
+        "parameters": [
+          {
+            "description": "The hand-off's ID, as creating it gave it.",
+            "in": "path",
+            "name": "handoffId",
+            "required": true,
+            "schema": {
+              "description": "The hand-off's ID, as creating it gave it.",
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/E2EEPasskeyHandoffSecret"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "501": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Request failed; see the problem detail."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Take a passkey hand-off's secret",
         "tags": [
           "Chat"
         ]

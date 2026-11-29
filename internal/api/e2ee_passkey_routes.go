@@ -70,6 +70,20 @@ type E2EERecordInput struct {
 	}
 }
 
+type E2EEPasskeyHandoffPath struct {
+	ID string `path:"handoffId" minLength:"22" maxLength:"22" pattern:"^[A-Za-z0-9_-]+$" doc:"The hand-off's ID, as creating it gave it."`
+}
+
+type E2EEPasskeyHandoff struct {
+	ID        string    `json:"id" doc:"Give this to the browser page; it is not secret."`
+	Secret    []byte    `json:"secret" doc:"32 random bytes. Keep them in the app: the page reads them from the server and seals them into its result, which shows the app that page made it."`
+	ExpiresAt time.Time `json:"expiresAt" doc:"After this the page can no longer read the secret."`
+}
+
+type E2EEPasskeyHandoffSecret struct {
+	Secret []byte `json:"secret" doc:"The 32 bytes the app received when it created the hand-off."`
+}
+
 // e2eeStaleGeneration answers a write made under an identity that is no longer current.
 func e2eeStaleGeneration(err error) error {
 	if errors.Is(err, storage.ErrE2EEConflict) {
@@ -138,6 +152,34 @@ func (s *Server) registerE2EEPasskeys() {
 				return nil, err
 			}
 			return nil, e2eeFailure(store.DeleteE2EEPasskeyWrap(owner(ctx), in.PasskeyID))
+		})
+
+	huma.Register(s.API, op("create-e2ee-passkey-handoff", "POST", "/api/v1/e2ee/passkey-handoffs", "Start a passkey hand-off",
+		"Makes a single-use hand-off with a random secret, readable for 5 minutes. A desktop app makes one before it opens a browser page to turn a passkey on: the page, signed in to the same account, reads the secret and seals it into its result, so the app knows that page made it. 409 means this account has 8 unexpired hand-offs; wait for them to expire."),
+		func(ctx context.Context, _ *struct{}) (*Output[E2EEPasskeyHandoff], error) {
+			store, err := s.e2eeStore()
+			if err != nil {
+				return nil, err
+			}
+			h, err := store.CreateE2EEPasskeyHandoff(owner(ctx))
+			if err != nil {
+				return nil, e2eeFailure(err)
+			}
+			return &Output[E2EEPasskeyHandoff]{Body: E2EEPasskeyHandoff{ID: h.ID, Secret: h.Secret, ExpiresAt: h.ExpiresAt}}, nil
+		})
+
+	huma.Register(s.API, op("take-e2ee-passkey-handoff", "POST", "/api/v1/e2ee/passkey-handoffs/{handoffId}/take", "Take a passkey hand-off's secret",
+		"Returns the secret of one of your account's hand-offs and removes the hand-off, so the secret can be read only once. Any session of the account can read it. 404 means the hand-off doesn't exist, expired, was already read, or belongs to another account."),
+		func(ctx context.Context, in *E2EEPasskeyHandoffPath) (*Output[E2EEPasskeyHandoffSecret], error) {
+			store, err := s.e2eeStore()
+			if err != nil {
+				return nil, err
+			}
+			secret, err := store.TakeE2EEPasskeyHandoff(owner(ctx), in.ID)
+			if err != nil {
+				return nil, e2eeFailure(err)
+			}
+			return &Output[E2EEPasskeyHandoffSecret]{Body: E2EEPasskeyHandoffSecret{Secret: secret}}, nil
 		})
 
 	huma.Register(s.API, op("get-e2ee-record", "GET", "/api/v1/e2ee/record", "Read your account record",
