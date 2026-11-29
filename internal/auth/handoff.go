@@ -18,13 +18,24 @@ import (
 // challenge and hands it to the app, which trades the code and the secret for a session of
 // its own. The code is valid once, for one minute, and only while the browser's session is
 // still signed in.
-const handoffLifetime = time.Minute
+//
+// A code starts a new session that outlives the browser's own, so issuing one needs the
+// same proof as adding a passkey: the current password or a passkey confirmation. A browser
+// session that signed in within handoffFreshSignIn is exempt, because the person has just
+// proved who they are on the hand-off page.
+const (
+	handoffLifetime    = time.Minute
+	handoffFreshSignIn = 5 * time.Minute
+	handoffsPerAccount = 10
+)
 
 var ErrHandoffFailed = errors.New("that sign-in from the browser expired or was already used; try again from the app")
 
 // HandoffStart asks for a code that signs the desktop app in.
 type HandoffStart struct {
-	Challenge string `json:"challenge" minLength:"43" maxLength:"43" pattern:"^[A-Za-z0-9_-]{43}$" doc:"The desktop app's challenge: the SHA-256 of its secret, base64url-encoded without padding."`
+	Challenge    string `json:"challenge" minLength:"43" maxLength:"43" pattern:"^[A-Za-z0-9_-]{43}$" doc:"The desktop app's challenge: the SHA-256 of its secret, base64url-encoded without padding."`
+	Password     string `json:"password,omitempty" maxLength:"256" writeOnly:"true" doc:"The account's current password. Needed unless confirmation is given or this browser signed in within the last five minutes."`
+	Confirmation string `json:"confirmation,omitempty" maxLength:"64" writeOnly:"true" doc:"A confirmation from POST /api/v1/auth/passkeys/confirmation, in place of the password."`
 }
 
 // HandoffCode is the one-time code the browser page gives the desktop app.
@@ -55,6 +66,15 @@ func (s *Service) StartHandoff(p Principal, in HandoffStart) (HandoffCode, error
 	if raw, err := base64.RawURLEncoding.DecodeString(in.Challenge); err != nil || len(raw) != sha256.Size {
 		return HandoffCode{}, InvalidError{"The desktop app's challenge isn't a SHA-256 value."}
 	}
+	if !s.allow("handoff "+p.Account.ID, handoffsPerAccount, time.Minute) {
+		slog.Warn("Desktop sign-in codes limited", "account", p.Account.ID)
+		return HandoffCode{}, ErrLimited
+	}
+	if fresh := time.Since(p.Session.CreatedAt) < handoffFreshSignIn; !fresh || in.Password != "" || in.Confirmation != "" {
+		if err := s.prove(p, in.Password, in.Confirmation); err != nil {
+			return HandoffCode{}, err
+		}
+	}
 	code := random(24)
 	expires := time.Now().Add(handoffLifetime)
 	s.pendingMu.Lock()
@@ -79,7 +99,7 @@ func (s *Service) ExchangeHandoff(w http.ResponseWriter, r *http.Request, in Han
 	if !s.store.SessionActive(h.owner, h.session) {
 		return LoginResult{}, ErrHandoffFailed
 	}
-	account, hash, err := s.store.AccountByID(h.owner)
+	account, _, err := s.store.AccountByID(h.owner)
 	if errors.Is(err, storage.ErrNotFound) {
 		return LoginResult{}, ErrHandoffFailed
 	} else if err != nil {
@@ -88,10 +108,9 @@ func (s *Service) ExchangeHandoff(w http.ResponseWriter, r *http.Request, in Han
 	lock := s.credentialLock(account.Username)
 	lock.Lock()
 	defer lock.Unlock()
-	if op, err := s.loadOperation(account.Username); err != nil {
-		return LoginResult{}, ErrUnavailable
-	} else if op != nil {
-		return LoginResult{}, ErrSignInPaused
+	hash, err := s.lockedSignInHash(account)
+	if err != nil {
+		return LoginResult{}, err
 	}
 	if err = s.store.Touch(account.ID); err != nil {
 		return LoginResult{}, ErrUnavailable

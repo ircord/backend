@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/descope/virtualwebauthn"
+	"github.com/go-webauthn/webauthn/webauthn"
 	"ircord/backend/internal/storage"
 )
 
@@ -180,9 +181,9 @@ func TestPasskeyCeremoniesAreUsedOnceAndExpire(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.pendingMu.Lock()
-	c := s.ceremonies[o.Ceremony]
+	c := s.signIns[o.Ceremony]
 	c.expires = time.Now().Add(-time.Second)
-	s.ceremonies[o.Ceremony] = c
+	s.signIns[o.Ceremony] = c
 	s.pendingMu.Unlock()
 	if _, err := s.PasskeySignIn(httptest.NewRecorder(), forwarded("192.0.2.9"), PasskeyAssertion{Ceremony: o.Ceremony, Credential: d.get(t, passkeyRP, o)}); !errors.Is(err, ErrCeremonyExpired) {
 		t.Fatal("an expired sign-in was accepted", err)
@@ -196,6 +197,61 @@ func TestPasskeyCeremoniesAreUsedOnceAndExpire(t *testing.T) {
 	other := newTestDevice(p.Account.ID)
 	if _, err := s.AddPasskey(second, PasskeyRegistration{Ceremony: reg.Ceremony, Name: "Phone", Credential: other.create(t, passkeyRP, reg)}); !errors.Is(err, ErrCeremonyExpired) {
 		t.Fatal("another session finished adding the passkey", err)
+	}
+	// A confirmation ceremony can't finish a sign-in.
+	confirm, err := s.PasskeyConfirmationOptions(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PasskeySignIn(httptest.NewRecorder(), forwarded("192.0.2.9"), PasskeyAssertion{Ceremony: confirm.Ceremony, Credential: d.get(t, passkeyRP, confirm)}); !errors.Is(err, ErrCeremonyExpired) {
+		t.Fatal("a confirmation ceremony signed in", err)
+	}
+	// Anonymous sign-in requests keep their ceremonies apart from signed-in ones, so they
+	// can't push those out.
+	s.pendingMu.Lock()
+	_, inSignIns := s.signIns[o.Ceremony]
+	_, inCeremonies := s.ceremonies[o.Ceremony]
+	s.pendingMu.Unlock()
+	if inSignIns || inCeremonies {
+		t.Fatal("a used sign-in ceremony was kept")
+	}
+	fresh, err := s.PasskeySignInOptions(forwarded("192.0.2.9"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.pendingMu.Lock()
+	_, inSignIns = s.signIns[fresh.Ceremony]
+	_, inCeremonies = s.ceremonies[fresh.Ceremony]
+	s.pendingMu.Unlock()
+	if !inSignIns || inCeremonies {
+		t.Fatal("a sign-in ceremony shares the signed-in ceremonies' map")
+	}
+}
+
+func TestPasskeysNeedUserVerification(t *testing.T) {
+	s, _ := passkeyService(t, Options{})
+	p := signedUp(t, s, "alice")
+	unverified := newTestDevice(p.Account.ID)
+	unverified.authenticator.Options.UserNotVerified = true
+	o, err := s.PasskeyRegistrationOptions(p, PasskeyProof{Password: "correct-horse"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddPasskey(p, PasskeyRegistration{Ceremony: o.Ceremony, Name: "No PIN", Credential: unverified.create(t, passkeyRP, o)}); !errors.Is(err, ErrPasskeyRejected) {
+		t.Fatal("a passkey was added without user verification", err)
+	}
+	d := newTestDevice(p.Account.ID)
+	addTestPasskey(t, s, p, d, "correct-horse")
+	d.authenticator.Options.UserNotVerified = true
+	if _, err := passkeySignIn(t, s, d, passkeyRP); !errors.Is(err, ErrPasskeyFailed) {
+		t.Fatal("a passkey signed in without user verification", err)
+	}
+	c, err := s.PasskeyConfirmationOptions(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConfirmPasskey(p, PasskeyAssertion{Ceremony: c.Ceremony, Credential: d.get(t, passkeyRP, c)}); !errors.Is(err, ErrPasskeyRejected) {
+		t.Fatal("a passkey confirmed without user verification", err)
 	}
 }
 
@@ -260,12 +316,26 @@ func TestAddingAPasskeyNeedsProof(t *testing.T) {
 	}
 	// At most MaxPasskeys.
 	for i := 1; i < MaxPasskeys; i++ {
-		if err := store.AddPasskey(storage.StoredPasskey{ID: random(18), Owner: p.Account.ID, Name: "Key", CredentialID: []byte(random(16)), Credential: []byte("{}")}, p.Session.ID, MaxPasskeys); err != nil {
+		id := []byte(random(16))
+		record, _ := json.Marshal(webauthn.Credential{ID: id})
+		if err := store.AddPasskey(storage.StoredPasskey{ID: random(18), Owner: p.Account.ID, Name: "Key", CredentialID: id, Credential: record}, p.Session.ID, MaxPasskeys); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.PasskeyRegistrationOptions(p, PasskeyProof{Password: "correct-horse"}); !errors.Is(err, ErrPasskeyLimit) {
+	confirmed = confirmWith(t, s, p, d)
+	if _, err := s.PasskeyRegistrationOptions(p, PasskeyProof{Confirmation: confirmed}); !errors.Is(err, ErrPasskeyLimit) {
 		t.Fatal("more than the maximum passkeys could be added", err)
+	}
+	// A full account doesn't use up the confirmation.
+	list, err := s.Passkeys(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemovePasskey(p, list.Passkeys[len(list.Passkeys)-1].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PasskeyRegistrationOptions(p, PasskeyProof{Confirmation: confirmed}); err != nil {
+		t.Fatal("the limit check used up the confirmation", err)
 	}
 }
 
@@ -360,6 +430,40 @@ func TestPasskeySignInWaitsForAPasswordChange(t *testing.T) {
 	}
 	if _, err := passkeySignIn(t, s, d, passkeyRP); !errors.Is(err, ErrSignInPaused) {
 		t.Fatal("a passkey signed in while the password change is pending", err)
+	}
+	if list, err := store.Passkeys(p.Account.ID); err != nil || !list[0].UsedAt.IsZero() {
+		t.Fatal("a refused sign-in was recorded as a use", list, err)
+	}
+}
+
+// A reset that can't finish at once still removes the account's passkeys when the saved
+// reset finishes, including any its first removal missed.
+func TestPendingResetRemovesPasskeysWhenItFinishes(t *testing.T) {
+	s, store, fake, _ := accountsService(t)
+	s.webauthn, _ = newPasskeys(PasskeyConfig{RPID: "chat.example.com", Origins: []string{passkeyOrigin}})
+	p := signedUp(t, s, "alice")
+	addTestPasskey(t, s, p, newTestDevice(p.Account.ID), "correct-horse")
+	fake.down = true
+	result, err := s.ResetPassword(context.Background(), "alice", PasswordReset{Password: "operator-chosen"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != ResetPending || result.PasskeysRemoved != 1 {
+		t.Fatalf("unexpected reset result %+v", result)
+	}
+	// A passkey the first removal missed.
+	if _, err := store.DB.Exec("INSERT INTO passkeys(id,owner,credential_id,credential,name,created_ns) VALUES('missed',?,x'01','{}','Missed',1)", p.Account.ID); err != nil {
+		t.Fatal(err)
+	}
+	fake.down = false
+	if err := s.RecoverCredentials(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := store.Passkeys(p.Account.ID); len(left) != 0 {
+		t.Fatal("the finished reset left passkeys", left)
+	}
+	if err := login(s, "alice", "operator-chosen"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -484,5 +588,43 @@ func TestDesktopHandoffSignsInOnceWithTheSecret(t *testing.T) {
 	}
 	if _, err := s.ExchangeHandoff(httptest.NewRecorder(), forwarded("192.0.2.5"), HandoffExchange{Code: code.Code, Verifier: verifier}); !errors.Is(err, ErrHandoffFailed) {
 		t.Fatal("a signed-out browser's code was accepted", err)
+	}
+}
+
+// A browser that signed in a while ago proves who it is before it signs an app in, so a
+// stolen session can't make sessions that outlive it.
+func TestDesktopHandoffFromAnOlderSessionNeedsProof(t *testing.T) {
+	s, _ := passkeyService(t, Options{})
+	p := signedUp(t, s, "alice")
+	d := newTestDevice(p.Account.ID)
+	addTestPasskey(t, s, p, d, "correct-horse")
+	challenge := challengeFor(strings.Repeat("v", 43))
+	old := p
+	old.Session.CreatedAt = time.Now().Add(-handoffFreshSignIn - time.Second)
+	var invalid InvalidError
+	if _, err := s.StartHandoff(old, HandoffStart{Challenge: challenge}); !errors.As(err, &invalid) {
+		t.Fatal("an older session signed an app in without proof", err)
+	}
+	if _, err := s.StartHandoff(old, HandoffStart{Challenge: challenge, Password: "wrong-password"}); !errors.Is(err, ErrWrongPassword) {
+		t.Fatal("a wrong password was accepted", err)
+	}
+	if _, err := s.StartHandoff(old, HandoffStart{Challenge: challenge, Password: "correct-horse"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StartHandoff(old, HandoffStart{Challenge: challenge, Confirmation: confirmWith(t, s, p, d)}); err != nil {
+		t.Fatal(err)
+	}
+	// A fresh sign-in on the hand-off page needs nothing more.
+	if _, err := s.StartHandoff(p, HandoffStart{Challenge: challenge}); err != nil {
+		t.Fatal("a fresh sign-in was asked for proof", err)
+	}
+	// Five requests so far count against the limit, proven or not.
+	for i := 5; i < handoffsPerAccount; i++ {
+		if _, err := s.StartHandoff(p, HandoffStart{Challenge: challenge}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.StartHandoff(p, HandoffStart{Challenge: challenge}); !errors.Is(err, ErrLimited) {
+		t.Fatal("desktop sign-in codes aren't limited per account", err)
 	}
 }

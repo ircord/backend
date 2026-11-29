@@ -33,7 +33,7 @@ type PasswordResetResult struct {
 	Username        string `json:"username" doc:"The account's username, as stored."`
 	Status          string `json:"status" enum:"completed,pending" doc:"A completed reset updates the password in IRCord, the associated IRC server, and the saved IRC login. A pending reset gets up to three automatic attempts. Sign-in stays blocked until the reset finishes."`
 	SessionsRevoked int    `json:"sessionsRevoked" minimum:"0" doc:"Signed-in IRCord sessions that this reset signed out."`
-	PasskeysRemoved int    `json:"passkeysRemoved" minimum:"0" doc:"Passkeys of the account that this reset removed."`
+	PasskeysRemoved int    `json:"passkeysRemoved" minimum:"0" doc:"Passkeys of the account that this reset removed. For a pending reset whose removal failed, the backend removes them when the reset finishes and logs the count."`
 	Associated      bool   `json:"associated" doc:"Whether the account also has an account on the associated IRC server that the reset changes."`
 	Detail          string `json:"detail,omitempty" doc:"Why a reset is still pending."`
 }
@@ -41,8 +41,10 @@ type PasswordResetResult struct {
 // ResetPassword sets a new password for an existing account without its current password.
 // It reuses the durable password operation: the intent is saved encrypted first, then the
 // associated IRC server, the local hash and the saved IRC login are brought to the new value.
-// Every session is signed out before any upstream call, so prior sessions end even when the
-// rest has to be retried. A reset that can't finish yet is reported as pending, never completed.
+// Every session is signed out and the account's passkeys are removed before any upstream
+// call, so prior sessions and passkeys end even when the rest has to be retried. Finishing
+// the saved intent removes the passkeys again, which covers a removal that failed here and
+// logs what it removed. A reset that can't finish yet is reported as pending, never completed.
 func (s *Service) ResetPassword(ctx context.Context, username string, in PasswordReset) (PasswordResetResult, error) {
 	username = strings.TrimSpace(username)
 	if reason := PasswordProblem(in.Password); reason != "" {

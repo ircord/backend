@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 
@@ -153,8 +154,12 @@ func (s *Service) finishOperation(ctx context.Context, op *credentialOperation) 
 		}
 		// An operator reset also removes the account's passkeys.
 		if op.Reset {
-			if _, err := s.store.DeletePasskeys(op.Owner); err != nil {
+			removed, err := s.store.DeletePasskeys(op.Owner)
+			if err != nil {
 				return ErrUnavailable
+			}
+			if removed > 0 {
+				slog.Info("Operator password reset removed passkeys", "target", op.Username, "passkeys", removed)
 			}
 		}
 		if s.options.PasswordChanged != nil {

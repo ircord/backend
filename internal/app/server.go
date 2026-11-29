@@ -209,12 +209,14 @@ func Run(ctx context.Context) error {
 	authOptions.SessionEnded = router.EndSession
 	authOptions.SignedOut = manager.SignOut
 	authOptions.SignedIn = manager.SignIn
-	if authOptions.Passkeys == nil {
+	sessions := auth.New(store, authOptions)
+	// auth.New logs on its own when it refuses a passkey configuration.
+	switch {
+	case authOptions.Passkeys == nil:
 		slog.Info("Passkeys are off: " + cfg.passkeysOff)
-	} else {
+	case sessions.PasskeysEnabled():
 		slog.Info("Passkeys are on", "domain", authOptions.Passkeys.RPID, "origins", authOptions.Passkeys.Origins)
 	}
-	sessions := auth.New(store, authOptions)
 	originService.Store(sessions)
 	defer sessions.Close()
 	// Account cleanup runs in the background (below) so that deletions waiting on unreachable

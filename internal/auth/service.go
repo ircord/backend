@@ -124,6 +124,7 @@ type Service struct {
 	// pendingMu guards the short-lived ceremonies, passkey confirmations and desktop
 	// hand-off codes. One backend process owns the data directory, so they live in memory.
 	pendingMu     sync.Mutex
+	signIns       map[string]ceremony
 	ceremonies    map[string]ceremony
 	confirmations map[string]confirmation
 	handoffs      map[string]handoff
@@ -153,7 +154,7 @@ func New(store *storage.Store, options Options) *Service {
 	key := options.RegistrationKey
 	options.RegistrationKey = ""
 	s := &Service{registrationKeyHash: sha256.Sum256([]byte(key)), registrationKeySet: key != "", registrationKeyRequired: options.RequireRegistrationKey || key != "", store: store, options: options, attempts: map[string]attempt{}, watchers: map[string]map[string]context.CancelFunc{},
-		ceremonies: map[string]ceremony{}, confirmations: map[string]confirmation{}, handoffs: map[string]handoff{}}
+		signIns: map[string]ceremony{}, ceremonies: map[string]ceremony{}, confirmations: map[string]confirmation{}, handoffs: map[string]handoff{}}
 	if options.TrackOrigins {
 		s.origins = newOriginTracker(store)
 	}
@@ -459,7 +460,7 @@ func (s *Service) CheckUsername(r *http.Request, name, registrationKey string) (
 	return UsernameCheck{Available: true}, nil
 }
 
-// ChangePassword checks the current password, then changes it on the associated IRC server
+// ChangePassword checks the current password, or a passkey confirmation, then changes it on the associated IRC server
 // and here, and signs out every other session.
 func (s *Service) ChangePassword(ctx context.Context, p Principal, in PasswordChange) error {
 	lock := s.credentialLock(p.Account.Username)

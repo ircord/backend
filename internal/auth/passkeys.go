@@ -3,6 +3,7 @@ package auth
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -24,7 +25,9 @@ type PasskeyConfig struct {
 
 // Passkey limits. A ceremony (sign-in, adding a passkey, confirming with one) and a
 // confirmation each last five minutes. The pending ones are kept in memory, at most
-// maxPending of each kind.
+// maxPending of each kind. Sign-in ceremonies need no account, so they have a map of their
+// own: anonymous requests can never push out a signed-in person's ceremony. Each account
+// can start ceremoniesPerAccount signed-in ceremonies a minute.
 const (
 	MaxPasskeys           = 20
 	maxPasskeyName        = 64
@@ -32,6 +35,7 @@ const (
 	confirmationLifetime  = 5 * time.Minute
 	maxPending            = 10000
 	passkeyOptionRequests = 120
+	ceremoniesPerAccount  = 20
 )
 
 var (
@@ -39,7 +43,7 @@ var (
 	ErrPasskeyFailed   = errors.New("that passkey isn’t registered here, or it couldn’t be checked")
 	ErrPasskeyRejected = errors.New("that passkey couldn’t be checked; try again")
 	ErrCeremonyExpired = errors.New("that passkey request expired; try again")
-	ErrPasskeyLimit    = errors.New("you already have 20 passkeys; remove one first")
+	ErrPasskeyLimit    = fmt.Errorf("you already have %d passkeys, the most an account can have; remove one first", MaxPasskeys)
 	ErrPasskeyExists   = errors.New("that passkey is already added")
 	ErrPasskeyGone     = errors.New("that passkey was already removed")
 	ErrNoPasskeys      = errors.New("this account has no passkeys yet")
@@ -200,8 +204,41 @@ func (s *Service) putCeremony(c ceremony) string {
 	c.expires = time.Now().Add(ceremonyLifetime)
 	s.pendingMu.Lock()
 	defer s.pendingMu.Unlock()
-	putPending(s.ceremonies, id, c)
+	if c.purpose == ceremonySignIn {
+		putPending(s.signIns, id, c)
+	} else {
+		putPending(s.ceremonies, id, c)
+	}
 	return id
+}
+
+// allowCeremony counts a signed-in ceremony against the account's budget.
+func (s *Service) allowCeremony(owner string) error {
+	if !s.allow("ceremony "+owner, ceremoniesPerAccount, time.Minute) {
+		slog.Warn("Passkey requests limited", "account", owner)
+		return ErrLimited
+	}
+	return nil
+}
+
+// lockedSignInHash checks, with the account's credential lock held, that no password change
+// or reset is in progress, and returns the current password hash a new session is tied to.
+// Reading it under the lock means a password change that just finished can't make the new
+// session fail.
+func (s *Service) lockedSignInHash(account storage.Account) (string, error) {
+	if op, err := s.loadOperation(account.Username); err != nil {
+		return "", ErrUnavailable
+	} else if op != nil {
+		// Only the new password can finish the operation.
+		return "", ErrSignInPaused
+	}
+	_, hash, err := s.store.AccountByID(account.ID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return "", ErrSession
+	} else if err != nil {
+		return "", ErrUnavailable
+	}
+	return hash, nil
 }
 
 // takeCeremony returns a pending ceremony for its purpose, account and session. A ceremony
@@ -272,8 +309,9 @@ func (s *Service) PasskeySignIn(w http.ResponseWriter, r *http.Request, in Passk
 		return LoginResult{}, ErrLimited
 	}
 	s.pendingMu.Lock()
-	c, ok := takePending(s.ceremonies, in.Ceremony)
+	c, ok := takePending(s.signIns, in.Ceremony)
 	s.pendingMu.Unlock()
+	// The library also refuses session data that names an account; this keeps the rule here.
 	if !ok || c.purpose != ceremonySignIn {
 		return LoginResult{}, ErrCeremonyExpired
 	}
@@ -283,7 +321,6 @@ func (s *Service) PasskeySignIn(w http.ResponseWriter, r *http.Request, in Passk
 		return LoginResult{}, ErrPasskeyFailed
 	}
 	var used storage.StoredPasskey
-	var hash string
 	var storageErr error
 	handler := func(rawID, userHandle []byte) (webauthn.User, error) {
 		p, err := s.store.PasskeyByCredentialID(rawID)
@@ -293,10 +330,11 @@ func (s *Service) PasskeySignIn(w http.ResponseWriter, r *http.Request, in Passk
 			}
 			return nil, err
 		}
+		// The library also compares the user handle with the account; this keeps the rule here.
 		if string(userHandle) != p.Owner {
 			return nil, errors.New("the passkey belongs to another account")
 		}
-		account, accountHash, err := s.store.AccountByID(p.Owner)
+		account, _, err := s.store.AccountByID(p.Owner)
 		if err != nil {
 			if !errors.Is(err, storage.ErrNotFound) {
 				storageErr = err
@@ -308,7 +346,7 @@ func (s *Service) PasskeySignIn(w http.ResponseWriter, r *http.Request, in Passk
 			storageErr = err
 			return nil, err
 		}
-		used, hash = p, accountHash
+		used = p
 		return passkeyUser{account: account, credentials: []webauthn.Credential{credential}}, nil
 	}
 	user, credential, err := s.webauthn.ValidatePasskeyLogin(handler, c.data, parsed)
@@ -320,18 +358,16 @@ func (s *Service) PasskeySignIn(w http.ResponseWriter, r *http.Request, in Passk
 		return LoginResult{}, ErrPasskeyFailed
 	}
 	account := user.(passkeyUser).account
-	if err := s.recordUse(used, credential); err != nil {
-		return LoginResult{}, err
-	}
 	lock := s.credentialLock(account.Username)
 	lock.Lock()
 	defer lock.Unlock()
-	// A reset or password change in progress blocks every sign-in until it finishes; only
-	// the new password can finish it.
-	if op, err := s.loadOperation(account.Username); err != nil {
-		return LoginResult{}, ErrUnavailable
-	} else if op != nil {
-		return LoginResult{}, ErrSignInPaused
+	// A reset or password change in progress blocks every sign-in until it finishes.
+	hash, err := s.lockedSignInHash(account)
+	if err != nil {
+		return LoginResult{}, err
+	}
+	if err := s.recordUse(used, credential); err != nil {
+		return LoginResult{}, err
 	}
 	if err = s.store.Touch(account.ID); err != nil {
 		return LoginResult{}, ErrUnavailable
@@ -411,15 +447,20 @@ func (s *Service) PasskeyRegistrationOptions(p Principal, proof PasskeyProof) (P
 	if !s.SessionActive(p) {
 		return PasskeyOptions{}, ErrSession
 	}
-	if err := s.prove(p, proof.Password, proof.Confirmation); err != nil {
+	if err := s.allowCeremony(p.Account.ID); err != nil {
 		return PasskeyOptions{}, err
 	}
+	// The limit is checked before the proof, so a full account doesn't use up a
+	// confirmation or a password check.
 	user, _, err := s.passkeyUserFor(p.Account)
 	if err != nil {
 		return PasskeyOptions{}, err
 	}
 	if len(user.credentials) >= MaxPasskeys {
 		return PasskeyOptions{}, ErrPasskeyLimit
+	}
+	if err := s.prove(p, proof.Password, proof.Confirmation); err != nil {
+		return PasskeyOptions{}, err
 	}
 	creation, data, err := s.webauthn.BeginRegistration(user,
 		webauthn.WithResidentKeyRequirement(protocol.ResidentKeyRequirementRequired),
@@ -531,6 +572,9 @@ func (s *Service) PasskeyConfirmationOptions(p Principal) (PasskeyOptions, error
 	}
 	if !s.SessionActive(p) {
 		return PasskeyOptions{}, ErrSession
+	}
+	if err := s.allowCeremony(p.Account.ID); err != nil {
+		return PasskeyOptions{}, err
 	}
 	user, _, err := s.passkeyUserFor(p.Account)
 	if err != nil {

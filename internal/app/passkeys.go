@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 
+	"golang.org/x/net/publicsuffix"
 	"ircord/backend/internal/auth"
 )
 
@@ -37,6 +38,10 @@ func passkeyPolicy(publicURL *url.URL, origins []string, get func(string) string
 	if override := strings.ToLower(strings.TrimSpace(get("IRCORD_PASSKEY_RP_ID"))); override != "" {
 		if override != host && (!strings.Contains(override, ".") || !strings.HasSuffix(host, "."+override)) {
 			return nil, "", fmt.Errorf("IRCORD_PASSKEY_RP_ID must be the host of IRCORD_PUBLIC_URL (%s) or a parent domain of it", host)
+		}
+		// Browsers refuse a public suffix such as co.uk as a passkey domain.
+		if suffix, _ := publicsuffix.PublicSuffix(override); suffix == override {
+			return nil, "", fmt.Errorf("IRCORD_PASSKEY_RP_ID can't be a public suffix such as %s; name a domain registered under it", override)
 		}
 		rpID = override
 	}

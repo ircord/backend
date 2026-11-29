@@ -52,7 +52,10 @@ func (s *Server) registerPasskeys() {
 		func(ctx context.Context, in *struct{ Body auth.PasskeyRegistration }) (*Output[auth.Passkey], error) {
 			return authResult(s.options.Auth.AddPasskey(principal(ctx), in.Body))
 		})
-	huma.Register(s.API, huma.Operation{OperationID: "rename-passkey", Method: "PATCH", Path: "/api/v1/auth/passkeys/{id}", MaxBodyBytes: 4096, Summary: "Rename a passkey"},
+	huma.Register(s.API, huma.Operation{OperationID: "rename-passkey", Method: "PATCH", Path: "/api/v1/auth/passkeys/{id}", MaxBodyBytes: 4096, Summary: "Rename a passkey",
+		Description: "404 means the passkey was removed; 422 means the name is empty, longer than 64 characters or more than one line."},
+		// The ID is declared inline: huma doesn't read path parameters from an embedded
+		// struct next to a body.
 		func(ctx context.Context, in *struct {
 			ID   string `path:"id" maxLength:"64"`
 			Body auth.PasskeyRename
@@ -78,7 +81,7 @@ func (s *Server) registerPasskeys() {
 			return authResult(s.options.Auth.ConfirmPasskey(principal(ctx), in.Body))
 		})
 	huma.Register(s.API, huma.Operation{OperationID: "start-desktop-handoff", Method: "POST", Path: "/api/v1/auth/handoff", MaxBodyBytes: 4096, Summary: "Sign a desktop app in from this browser",
-		Description: "Issues a one-time code for the desktop app that opened this page. The code is tied to the app's challenge, is valid for one minute, and works only while this session stays signed in."},
+		Description: "Issues a one-time code for the desktop app that opened this page. Needs the current password or a passkey confirmation, unless this browser signed in within the last five minutes. The code is tied to the app's challenge, is valid for one minute, and works only while this session stays signed in. 403 means the password is wrong or the confirmation expired; 422 means no proof was given."},
 		func(ctx context.Context, in *struct{ Body auth.HandoffStart }) (*Output[auth.HandoffCode], error) {
 			return authResult(s.options.Auth.StartHandoff(principal(ctx), in.Body))
 		})
