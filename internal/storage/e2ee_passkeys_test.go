@@ -95,7 +95,7 @@ func TestE2EEPasskeyWrapsGoWithTheirPasskeyAndIdentity(t *testing.T) {
 	if err := s.PutE2EEPasskeyWrap("bob", "b1", 1, []byte("wrap")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.PutE2EERecord("alice", 1, 1, []byte("record")); err != nil {
+	if _, _, err := s.PutE2EERecord("alice", 1, 1, []byte("record")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -147,29 +147,31 @@ func TestE2EEPasskeyWrapsGoWithTheirPasskeyAndIdentity(t *testing.T) {
 
 func TestE2EERecordCounterOnlyGoesUp(t *testing.T) {
 	s := e2eeStore(t, "alice")
-	if _, err := s.PutE2EERecord("alice", 1, 1, []byte("r1")); !errors.Is(err, ErrE2EEConflict) {
+	if _, _, err := s.PutE2EERecord("alice", 1, 1, []byte("r1")); !errors.Is(err, ErrE2EEConflict) {
 		t.Fatalf("without an identity: %v", err)
 	}
 	publishDevice(t, s, "alice", "one")
 	if _, err := s.E2EERecord("alice"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("before any record: %v", err)
 	}
-	if changed, err := s.PutE2EERecord("alice", 1, 5, []byte("r5")); err != nil || !changed {
-		t.Fatal(changed, err)
+	first, changed, err := s.PutE2EERecord("alice", 1, 5, []byte("r5"))
+	if err != nil || !changed || first.Counter != 5 || string(first.Record) != "r5" {
+		t.Fatal(first, changed, err)
 	}
-	if changed, err := s.PutE2EERecord("alice", 1, 5, []byte("r5")); err != nil || changed {
-		t.Fatalf("the same record again: %v %v", changed, err)
+	again, changed, err := s.PutE2EERecord("alice", 1, 5, []byte("r5"))
+	if err != nil || changed || !again.UpdatedAt.Equal(first.UpdatedAt) || again.Counter != 5 {
+		t.Fatalf("the same record again: %+v %v %v", again, changed, err)
 	}
-	if _, err := s.PutE2EERecord("alice", 1, 5, []byte("other")); !errors.Is(err, ErrE2EEConflict) {
+	if _, _, err := s.PutE2EERecord("alice", 1, 5, []byte("other")); !errors.Is(err, ErrE2EEConflict) {
 		t.Fatalf("another record with the same counter: %v", err)
 	}
-	if _, err := s.PutE2EERecord("alice", 1, 4, []byte("r4")); !errors.Is(err, ErrE2EEConflict) {
+	if _, _, err := s.PutE2EERecord("alice", 1, 4, []byte("r4")); !errors.Is(err, ErrE2EEConflict) {
 		t.Fatalf("a lower counter: %v", err)
 	}
-	if _, err := s.PutE2EERecord("alice", 2, 6, []byte("r6")); !errors.Is(err, ErrE2EEConflict) {
+	if _, _, err := s.PutE2EERecord("alice", 2, 6, []byte("r6")); !errors.Is(err, ErrE2EEConflict) {
 		t.Fatalf("another generation: %v", err)
 	}
-	if changed, err := s.PutE2EERecord("alice", 1, 7, []byte("r7")); err != nil || !changed {
+	if _, changed, err := s.PutE2EERecord("alice", 1, 7, []byte("r7")); err != nil || !changed {
 		t.Fatal(changed, err)
 	}
 	r, err := s.E2EERecord("alice")

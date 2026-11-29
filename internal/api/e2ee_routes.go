@@ -71,7 +71,7 @@ type E2EEDeviceListInput struct {
 type E2EEIdentityInput struct {
 	Body struct {
 		IdentityKey []byte `json:"identityKey" doc:"The identity public key."`
-		Reset       bool   `json:"reset,omitempty" doc:"Start fresh: replace a different existing identity key. This removes every device, key package, waiting Welcome and approval message of the old identity."`
+		Reset       bool   `json:"reset,omitempty" doc:"Start fresh: replace a different existing identity key. This removes every device, key package, waiting Welcome, approval message, device list, passkey wrap and the account record of the old identity."`
 	}
 }
 
@@ -404,7 +404,7 @@ func (s *Server) registerE2EE() {
 		})
 
 	huma.Register(s.API, op("publish-e2ee-identity", "PUT", "/api/v1/e2ee/identity", "Publish your identity key, or start fresh",
-		"The first device of an account publishes its identity public key. Publishing the same key again changes nothing. A different key is refused unless reset is set: then the old identity, its devices, key packages, waiting Welcomes and approval messages are removed, and peers see the new key."),
+		"The first device of an account publishes its identity public key. Publishing the same key again changes nothing. A different key is refused unless reset is set: then the old identity, its devices, key packages, waiting Welcomes, approval messages, device list, passkey wraps and account record are removed, and peers see the new key."),
 		func(ctx context.Context, in *E2EEIdentityInput) (*Output[E2EEIdentity], error) {
 			store, err := s.e2eeStore()
 			if err != nil {

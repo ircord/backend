@@ -413,6 +413,16 @@ func TestE2EEAccountDeletion(t *testing.T) {
 	if _, err := s.AddE2EEApproval("alice", "d", "e", []byte("x")); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.PutE2EEDeviceList("alice", []byte("list"), 1); err != nil {
+		t.Fatal(err)
+	}
+	addTestPasskey(t, s, "alice", "k1")
+	if err := s.PutE2EEPasskeyWrap("alice", "k1", 1, []byte("wrap")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.PutE2EERecord("alice", 1, 1, []byte("record")); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.MarkDeleting("alice"); err != nil {
 		t.Fatal(err)
 	}
@@ -430,6 +440,9 @@ func TestE2EEAccountDeletion(t *testing.T) {
 		"e2ee_approvals":     "owner='alice'",
 		"e2ee_groups":        "id='solo'",
 		"e2ee_commits":       "group_id='solo'",
+		"e2ee_device_lists":  "owner='alice'",
+		"e2ee_passkey_wraps": "owner='alice'",
+		"e2ee_records":       "owner='alice'",
 	} {
 		var n int
 		if err := s.DB.QueryRow("SELECT count(*) FROM " + table + " WHERE " + where).Scan(&n); err != nil || n != 0 {

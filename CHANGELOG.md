@@ -4,7 +4,7 @@
 
 ### New
 
-- The server can keep what lets a passkey add a new device to your encrypted chats, as an alternative to entering a code from another device. It stays off until you turn it on for a passkey in an app that supports it, and the server can't open what it keeps. Removing the passkey, an operator's password reset or starting fresh removes it.
+- You can let a passkey add a new device to your encrypted chats, instead of entering a code on another device. It stays off until you turn it on for a passkey in an app that supports it. The server can't open what it keeps for this. Removing the passkey, an operator's password reset or starting fresh turns it off again.
 
 ## v0.11.0 — 2026-11-29
 

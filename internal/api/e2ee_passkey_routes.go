@@ -21,8 +21,6 @@ import (
 const (
 	e2eeMaxPasskeyWrap = 2048
 	e2eeMaxRecord      = 66 << 10
-	// e2eeMaxRecordCounter is the largest counter every client holds exactly.
-	e2eeMaxRecordCounter = 1<<53 - 1
 )
 
 type E2EEPasskeyPath struct {
@@ -51,7 +49,7 @@ type E2EEPasskeyWrap struct {
 type E2EEPasskeyWrapInput struct {
 	E2EEPasskeyPath
 	Body struct {
-		Generation int64  `json:"generation" minimum:"1" doc:"The identity generation the wrap was made under. A wrap for an older generation is refused."`
+		Generation int64  `json:"generation" minimum:"1" doc:"The identity generation the wrap was made under. A wrap made under any generation other than the current one is refused."`
 		Wrap       []byte `json:"wrap" doc:"The sealed wrap, 1 to 2,048 bytes."`
 	}
 }
@@ -65,9 +63,10 @@ type E2EERecord struct {
 
 type E2EERecordInput struct {
 	Body struct {
-		Generation int64  `json:"generation" minimum:"1" doc:"The identity generation the record was made under. A record for an older generation is refused."`
-		Counter    int64  `json:"counter" minimum:"1" maximum:"9007199254740991" doc:"Must be above the stored record's counter."`
-		Record     []byte `json:"record" doc:"The sealed record, 1 to 67,584 bytes."`
+		Generation int64 `json:"generation" minimum:"1" doc:"The identity generation the record was made under. A record made under any generation other than the current one is refused."`
+		// The maximum, 2^53 - 1, is the largest counter every client holds exactly.
+		Counter int64  `json:"counter" minimum:"1" maximum:"9007199254740991" doc:"Must be above the stored record's counter, and at most 2^53 - 1."`
+		Record  []byte `json:"record" doc:"The sealed record, 1 to 67,584 bytes."`
 	}
 }
 
@@ -119,7 +118,7 @@ func (s *Server) registerE2EEPasskeys() {
 		})
 
 	huma.Register(s.API, noContent(op("put-e2ee-passkey-wrap", "PUT", "/api/v1/e2ee/passkey-wraps/{passkeyId}", "Let a passkey add devices",
-		"Stores a wrap of your identity key for one of your passkeys, in place of any earlier one, so the passkey can add a device to your encrypted chats. Only a device that holds the identity key can make one. 404 means the passkey isn't yours or was removed; 409 means your identity changed since the wrap was made.")),
+		"Stores a wrap of your identity key for one of your passkeys, in place of any earlier one, so the passkey can add a device to your encrypted chats. Only a device that holds the identity key can make one. 404 means the passkey isn't yours or was removed; 409 means your identity changed since the wrap was made, or this account has no identity yet.")),
 		func(ctx context.Context, in *E2EEPasskeyWrapInput) (*struct{}, error) {
 			store, err := s.e2eeStore()
 			if err != nil {
@@ -156,7 +155,7 @@ func (s *Server) registerE2EEPasskeys() {
 		})
 
 	huma.Register(s.API, op("put-e2ee-record", "PUT", "/api/v1/e2ee/record", "Store your account record",
-		"Replaces the stored account record with one of a higher counter. Storing the same record again changes nothing. 409 means a record with this counter or a higher one is stored, or your identity changed: read the record, merge, and write it with a counter above the stored one."),
+		"Replaces the stored account record with one of a higher counter. Storing the same record again changes nothing. The answer is the record now stored. 409 means a record with this counter or a higher one is stored, your identity changed, or this account has no identity yet: read the record, merge, and write it with a counter above the stored one."),
 		func(ctx context.Context, in *E2EERecordInput) (*Output[E2EERecord], error) {
 			store, err := s.e2eeStore()
 			if err != nil {
@@ -165,16 +164,10 @@ func (s *Server) registerE2EEPasskeys() {
 			if !blobOK(in.Body.Record, e2eeMaxRecord) {
 				return nil, tooLarge("record", e2eeMaxRecord)
 			}
-			if in.Body.Counter < 1 || in.Body.Counter > e2eeMaxRecordCounter {
-				return nil, huma.Error422UnprocessableEntity("counter must be 1 to 2^53 - 1")
-			}
-			if _, err = store.PutE2EERecord(owner(ctx), in.Body.Generation, in.Body.Counter, in.Body.Record); errors.Is(err, storage.ErrE2EEConflict) {
-				return nil, problem(409, "A newer account record is stored, or your encryption identity changed. Read the record, then try again.", problemResourceConflict)
+			r, _, err := store.PutE2EERecord(owner(ctx), in.Body.Generation, in.Body.Counter, in.Body.Record)
+			if errors.Is(err, storage.ErrE2EEConflict) {
+				return nil, problem(409, "A record with this counter or a higher one is stored, your encryption identity changed, or this account has no identity yet. Read the record and your directory, then try again.", problemResourceConflict)
 			} else if err != nil {
-				return nil, e2eeFailure(err)
-			}
-			r, err := store.E2EERecord(owner(ctx))
-			if err != nil {
 				return nil, e2eeFailure(err)
 			}
 			return &Output[E2EERecord]{Body: E2EERecord{Generation: r.Generation, Counter: r.Counter, Record: r.Record, UpdatedAt: r.UpdatedAt}}, nil

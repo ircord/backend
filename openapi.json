@@ -4068,7 +4068,7 @@
             "type": "string"
           },
           "reset": {
-            "description": "Start fresh: replace a different existing identity key. This removes every device, key package, waiting Welcome and approval message of the old identity.",
+            "description": "Start fresh: replace a different existing identity key. This removes every device, key package, waiting Welcome, approval message, device list, passkey wrap and the account record of the old identity.",
             "type": "boolean"
           }
         },
@@ -4192,7 +4192,7 @@
             "type": "string"
           },
           "generation": {
-            "description": "The identity generation the wrap was made under. A wrap for an older generation is refused.",
+            "description": "The identity generation the wrap was made under. A wrap made under any generation other than the current one is refused.",
             "format": "int64",
             "minimum": 1,
             "type": "integer"
@@ -4358,14 +4358,14 @@
             "type": "string"
           },
           "counter": {
-            "description": "Must be above the stored record's counter.",
+            "description": "Must be above the stored record's counter, and at most 2^53 - 1.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           },
           "generation": {
-            "description": "The identity generation the record was made under. A record for an older generation is refused.",
+            "description": "The identity generation the record was made under. A record made under any generation other than the current one is refused.",
             "format": "int64",
             "minimum": 1,
             "type": "integer"
@@ -33220,7 +33220,7 @@
         ]
       },
       "put": {
-        "description": "The first device of an account publishes its identity public key. Publishing the same key again changes nothing. A different key is refused unless reset is set: then the old identity, its devices, key packages, waiting Welcomes and approval messages are removed, and peers see the new key. Experimental; answers 404 while the server operator has not turned encryption on.",
+        "description": "The first device of an account publishes its identity public key. Publishing the same key again changes nothing. A different key is refused unless reset is set: then the old identity, its devices, key packages, waiting Welcomes, approval messages, device list, passkey wraps and account record are removed, and peers see the new key. Experimental; answers 404 while the server operator has not turned encryption on.",
         "operationId": "publish-e2ee-identity",
         "requestBody": {
           "content": {
@@ -33837,7 +33837,7 @@
         ]
       },
       "put": {
-        "description": "Stores a wrap of your identity key for one of your passkeys, in place of any earlier one, so the passkey can add a device to your encrypted chats. Only a device that holds the identity key can make one. 404 means the passkey isn't yours or was removed; 409 means your identity changed since the wrap was made. Experimental; answers 404 while the server operator has not turned encryption on.",
+        "description": "Stores a wrap of your identity key for one of your passkeys, in place of any earlier one, so the passkey can add a device to your encrypted chats. Only a device that holds the identity key can make one. 404 means the passkey isn't yours or was removed; 409 means your identity changed since the wrap was made, or this account has no identity yet. Experimental; answers 404 while the server operator has not turned encryption on.",
         "operationId": "put-e2ee-passkey-wrap",
         "parameters": [
           {
@@ -34147,7 +34147,7 @@
         ]
       },
       "put": {
-        "description": "Replaces the stored account record with one of a higher counter. Storing the same record again changes nothing. 409 means a record with this counter or a higher one is stored, or your identity changed: read the record, merge, and write it with a counter above the stored one. Experimental; answers 404 while the server operator has not turned encryption on.",
+        "description": "Replaces the stored account record with one of a higher counter. Storing the same record again changes nothing. The answer is the record now stored. 409 means a record with this counter or a higher one is stored, your identity changed, or this account has no identity yet: read the record, merge, and write it with a counter above the stored one. Experimental; answers 404 while the server operator has not turned encryption on.",
         "operationId": "put-e2ee-record",
         "requestBody": {
           "content": {

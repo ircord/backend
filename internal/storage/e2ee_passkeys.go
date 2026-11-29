@@ -111,34 +111,40 @@ func (s *Store) DeleteE2EEPasskeyWrap(owner, passkey string) error {
 
 // PutE2EERecord stores the account record made under the identity generation
 // the caller names. It replaces only a record with a lower counter; the same
-// record again changes nothing. It reports whether the record changed.
-func (s *Store) PutE2EERecord(owner string, generation, counter int64, record []byte) (bool, error) {
+// record again changes nothing. It returns the record now stored, read in the
+// same transaction, and reports whether it changed.
+func (s *Store) PutE2EERecord(owner string, generation, counter int64, record []byte) (E2EERecord, bool, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
-		return false, err
+		return E2EERecord{}, false, err
 	}
 	defer tx.Rollback()
 	if err = currentGeneration(tx, owner, generation); err != nil {
-		return false, err
+		return E2EERecord{}, false, err
 	}
-	var current []byte
-	var have int64
-	err = tx.QueryRow("SELECT record,counter FROM e2ee_records WHERE owner=?", owner).Scan(&current, &have)
+	var stored E2EERecord
+	var updated int64
+	err = tx.QueryRow("SELECT generation,counter,record,updated_ns FROM e2ee_records WHERE owner=?", owner).Scan(&stored.Generation, &stored.Counter, &stored.Record, &updated)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
-		return false, err
-	case have == counter && bytes.Equal(current, record):
-		return false, nil
-	case counter <= have:
-		return false, ErrE2EEConflict
+		return E2EERecord{}, false, err
+	case stored.Counter == counter && bytes.Equal(stored.Record, record):
+		stored.UpdatedAt = unixTime(updated)
+		return stored, false, nil
+	case counter <= stored.Counter:
+		return E2EERecord{}, false, ErrE2EEConflict
 	}
+	now := time.Now().UnixNano()
 	if _, err = tx.Exec(`INSERT INTO e2ee_records(owner,generation,counter,record,updated_ns) VALUES(?,?,?,?,?)
 		ON CONFLICT(owner) DO UPDATE SET generation=excluded.generation,counter=excluded.counter,record=excluded.record,updated_ns=excluded.updated_ns`,
-		owner, generation, counter, record, time.Now().UnixNano()); err != nil {
-		return false, err
+		owner, generation, counter, record, now); err != nil {
+		return E2EERecord{}, false, err
 	}
-	return true, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return E2EERecord{}, false, err
+	}
+	return E2EERecord{Generation: generation, Counter: counter, Record: record, UpdatedAt: unixTime(now)}, true, nil
 }
 
 // E2EERecord returns the account record, or ErrNotFound.
