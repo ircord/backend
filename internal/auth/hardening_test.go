@@ -180,7 +180,7 @@ func TestPasswordChecksAreLimitedPerAccount(t *testing.T) {
 	if err := s.ChangePassword(t.Context(), p, PasswordChange{Current: "correct-horse", Password: "battery-staple"}); !errors.Is(err, ErrLimited) {
 		t.Fatal("password guesses were not limited", err)
 	}
-	if err := s.DeleteOwn(p, "correct-horse"); !errors.Is(err, ErrLimited) {
+	if err := s.DeleteOwn(p, "correct-horse", ""); !errors.Is(err, ErrLimited) {
 		t.Fatal("account deletion skipped the password limit", err)
 	}
 }
@@ -191,13 +191,13 @@ func TestDeletingYourAccountNeedsItsPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := loggedIn(t, s, forwarded("192.0.2.1"), "alice", "correct-horse")
-	if err := s.DeleteOwn(p, "wrong-password"); !errors.Is(err, ErrWrongPassword) {
+	if err := s.DeleteOwn(p, "wrong-password", ""); !errors.Is(err, ErrWrongPassword) {
 		t.Fatal("deleted with a wrong password", err)
 	}
 	if exists, _ := store.AccountExistsByID(p.Account.ID); !exists {
 		t.Fatal("a wrong password deleted the account")
 	}
-	if err := s.DeleteOwn(p, "correct-horse"); err != nil {
+	if err := s.DeleteOwn(p, "correct-horse", ""); err != nil {
 		t.Fatal(err)
 	}
 	if exists, _ := store.AccountExistsByID(p.Account.ID); exists {
@@ -213,7 +213,7 @@ func TestDeletingYourAccountSucceedsOnceMarkedDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := loggedIn(t, s, forwarded("192.0.2.1"), "alice", "correct-horse")
-	if err := s.DeleteOwn(p, "correct-horse"); err != nil {
+	if err := s.DeleteOwn(p, "correct-horse", ""); err != nil {
 		t.Fatal("a deletion the cleanup will finish was reported as failed", err)
 	}
 	if exists, _ := store.AccountExistsByID(p.Account.ID); exists || s.SessionActive(p) {

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### New
+
+- The server supports passkeys. Once your app offers them, you can add passkeys to your account and sign in with one instead of your password. A passkey can also confirm a password change or account deletion if you forget the password. An operator's password reset now also removes the account's passkeys.
+
 ## v0.10.0 — 2026-11-28
 
 ### New

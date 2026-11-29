@@ -39,6 +39,7 @@ func TestPublishedContractAndAuthentication(t *testing.T) {
 			// File downloads and cached remote pictures use the key in the URL, including party attachments.
 			// They do not require a login cookie.
 			public := strings.HasPrefix(path, "/files/") || strings.HasPrefix(path, "/media/remote/") || path == "/api/v1/auth/session" || path == "/api/v1/auth/login" || path == "/api/v1/auth/signup" || path == "/api/v1/auth/username" || path == "/api/v1/auth/registration" ||
+				path == "/api/v1/auth/passkeys/sign-in/options" || path == "/api/v1/auth/passkeys/sign-in" || path == "/api/v1/auth/handoff/exchange" ||
 				(path == "/api/v1/app/emoji/catalog" && method == "get") ||
 				(path == "/api/v1/app/speech/zonos3/{version}/models/{model}/{file}" && (method == "get" || method == "head"))
 			if secured == public {
