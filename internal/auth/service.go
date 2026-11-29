@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/go-webauthn/webauthn/webauthn"
 )
 
 var ErrUnauthorized = errors.New("that username and password don’t match")
@@ -42,8 +44,9 @@ type SignupCredentials struct {
 	RegistrationKey string `json:"registrationKey,omitempty" maxLength:"256" writeOnly:"true"`
 }
 type PasswordChange struct {
-	Current  string `json:"current" minLength:"1" maxLength:"256" writeOnly:"true"`
-	Password string `json:"password" minLength:"1" maxLength:"256" writeOnly:"true"`
+	Current      string `json:"current,omitempty" maxLength:"256" writeOnly:"true" doc:"The current password. Needed unless confirmation is given."`
+	Confirmation string `json:"confirmation,omitempty" maxLength:"64" writeOnly:"true" doc:"A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, in place of the current password."`
+	Password     string `json:"password" minLength:"1" maxLength:"256" writeOnly:"true"`
 }
 type UsernameCheck struct {
 	Available bool   `json:"available"`
@@ -64,6 +67,7 @@ type Accounts interface {
 type RegistrationPolicy struct {
 	RegistrationEnabled     bool `json:"registrationEnabled"`
 	RegistrationKeyRequired bool `json:"registrationKeyRequired"`
+	Passkeys                bool `json:"passkeys" doc:"Whether accounts can add passkeys and sign in with them."`
 }
 type Principal struct {
 	Account storage.Account `json:"account"`
@@ -99,6 +103,8 @@ type Options struct {
 	// whenever a sign-in starts a session. Both are optional and called without the lock.
 	SignedOut func(owner string) error
 	SignedIn  func(owner string) error
+	// Passkeys, when set, lets accounts add passkeys and sign in with them.
+	Passkeys *PasskeyConfig
 }
 type Service struct {
 	registrationKeyHash     [32]byte
@@ -113,6 +119,14 @@ type Service struct {
 	watchers                map[string]map[string]context.CancelFunc
 	devices                 devicesHub
 	origins                 *originTracker
+	webauthn                *webauthn.WebAuthn
+
+	// pendingMu guards the short-lived ceremonies, passkey confirmations and desktop
+	// hand-off codes. One backend process owns the data directory, so they live in memory.
+	pendingMu     sync.Mutex
+	ceremonies    map[string]ceremony
+	confirmations map[string]confirmation
+	handoffs      map[string]handoff
 
 	// presenceLocks keep an account's "last device signed out" check and a new sign-in in
 	// order, so a sign-in can't land between the check and SignedOut.
@@ -138,14 +152,23 @@ func New(store *storage.Store, options Options) *Service {
 	}
 	key := options.RegistrationKey
 	options.RegistrationKey = ""
-	s := &Service{registrationKeyHash: sha256.Sum256([]byte(key)), registrationKeySet: key != "", registrationKeyRequired: options.RequireRegistrationKey || key != "", store: store, options: options, attempts: map[string]attempt{}, watchers: map[string]map[string]context.CancelFunc{}}
+	s := &Service{registrationKeyHash: sha256.Sum256([]byte(key)), registrationKeySet: key != "", registrationKeyRequired: options.RequireRegistrationKey || key != "", store: store, options: options, attempts: map[string]attempt{}, watchers: map[string]map[string]context.CancelFunc{},
+		ceremonies: map[string]ceremony{}, confirmations: map[string]confirmation{}, handoffs: map[string]handoff{}}
 	if options.TrackOrigins {
 		s.origins = newOriginTracker(store)
+	}
+	if options.Passkeys != nil {
+		web, err := newPasskeys(*options.Passkeys)
+		if err != nil {
+			slog.Error("Passkeys are off: their configuration is not valid", "error", err)
+		} else {
+			s.webauthn = web
+		}
 	}
 	return s
 }
 func (s *Service) RegistrationPolicy() RegistrationPolicy {
-	return RegistrationPolicy{RegistrationEnabled: s.options.Registration, RegistrationKeyRequired: s.registrationKeyRequired}
+	return RegistrationPolicy{RegistrationEnabled: s.options.Registration, RegistrationKeyRequired: s.registrationKeyRequired, Passkeys: s.PasskeysEnabled()}
 }
 func random(n int) string {
 	b := make([]byte, n)
@@ -452,7 +475,7 @@ func (s *Service) ChangePassword(ctx context.Context, p Principal, in PasswordCh
 	if !s.store.SessionActive(p.Account.ID, p.Session.ID) {
 		return ErrSession
 	}
-	if err := s.checkPassword(p.Account.ID, in.Current); err != nil {
+	if err := s.prove(p, in.Current, in.Confirmation); err != nil {
 		return err
 	}
 	if reason := PasswordProblem(in.Password); reason != "" {
@@ -641,12 +664,13 @@ func (s *Service) Delete(owner string) error {
 	return nil
 }
 
-// DeleteOwn deletes the signed-in account after checking its current password.
-func (s *Service) DeleteOwn(p Principal, password string) error {
+// DeleteOwn deletes the signed-in account after checking its current password, or a
+// passkey confirmation in its place.
+func (s *Service) DeleteOwn(p Principal, password, confirmation string) error {
 	if !s.SessionActive(p) {
 		return ErrSession
 	}
-	if err := s.checkPassword(p.Account.ID, password); err != nil {
+	if err := s.prove(p, password, confirmation); err != nil {
 		return err
 	}
 	if err := s.Delete(p.Account.ID); err != nil {

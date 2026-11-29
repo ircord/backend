@@ -173,7 +173,7 @@ func (s *Server) finalizeSpec() {
 			operation.Tags = []string{apiTag(path)}
 			if admin.IsPath(path) {
 				operation.Security = []map[string][]string{{"adminBearer": {}}}
-			} else if !publicAppRead(operation.Method, path) && !strings.HasPrefix(path, "/files/") && !strings.HasPrefix(path, "/media/remote/") && path != "/api/v1/auth/signup" && path != "/api/v1/auth/login" && path != "/api/v1/auth/session" && path != "/api/v1/auth/username" && path != "/api/v1/auth/registration" {
+			} else if !publicAppRead(operation.Method, path) && !strings.HasPrefix(path, "/files/") && !strings.HasPrefix(path, "/media/remote/") && !publicAuthPath(operation.Method, path) && path != "/api/v1/auth/session" {
 				operation.Security = []map[string][]string{{"sessionCookie": {}}}
 			}
 			if strings.HasPrefix(path, "/api/v1/app/") {

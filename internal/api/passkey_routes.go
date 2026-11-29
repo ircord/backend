@@ -1,0 +1,98 @@
+package api
+
+import (
+	"context"
+
+	"github.com/danielgtaylor/huma/v2"
+	"ircord/backend/internal/auth"
+)
+
+// passkeyBodyBytes bounds a WebAuthn answer: an attestation with its client data and
+// extension outputs stays well below this.
+const passkeyBodyBytes = 64 << 10
+
+// publicAuthPath reports whether an authentication route works without a session.
+func publicAuthPath(method, path string) bool {
+	switch path {
+	case "/api/v1/auth/signup", "/api/v1/auth/login",
+		"/api/v1/auth/passkeys/sign-in/options", "/api/v1/auth/passkeys/sign-in", "/api/v1/auth/handoff/exchange":
+		return true
+	case "/api/v1/auth/registration", "/api/v1/auth/username":
+		return method == "GET" || method == "HEAD"
+	}
+	return false
+}
+
+type passkeyIDInput struct {
+	ID string `path:"id" maxLength:"64"`
+}
+
+func (s *Server) registerPasskeys() {
+	huma.Register(s.API, huma.Operation{OperationID: "passkey-sign-in-options", Method: "POST", Path: "/api/v1/auth/passkeys/sign-in/options", Summary: "Start signing in with a passkey",
+		Description: "Returns WebAuthn request options that name no account, so any of the person's passkeys for this server can answer. Pass them to navigator.credentials.get, with conditional mediation for autofill. 404 means passkeys are turned off."},
+		func(ctx context.Context, _ *struct{}) (*Output[auth.PasskeyOptions], error) {
+			return authResult(s.options.Auth.PasskeySignInOptions(httpRequest(ctx).Request))
+		})
+	huma.Register(s.API, huma.Operation{OperationID: "passkey-sign-in", Method: "POST", Path: "/api/v1/auth/passkeys/sign-in", MaxBodyBytes: passkeyBodyBytes, Summary: "Sign in with a passkey",
+		Description: "Finishes a passkey sign-in and sets the session cookie, like password sign-in. 401 means the passkey isn't registered here or couldn't be checked; 409 means the request expired or sign-in is paused while the account's password changes."},
+		func(ctx context.Context, in *struct{ Body auth.PasskeyAssertion }) (*Output[auth.LoginResult], error) {
+			r := httpRequest(ctx)
+			return authResult(s.options.Auth.PasskeySignIn(r.Writer, r.Request, in.Body))
+		})
+	huma.Get(s.API, "/api/v1/auth/passkeys", func(ctx context.Context, _ *struct{}) (*Output[auth.PasskeyList], error) {
+		return authResult(s.options.Auth.Passkeys(principal(ctx)))
+	}, func(o *huma.Operation) { o.OperationID, o.Summary = "list-passkeys", "List your passkeys" })
+	huma.Register(s.API, huma.Operation{OperationID: "passkey-registration-options", Method: "POST", Path: "/api/v1/auth/passkeys/registration/options", MaxBodyBytes: 4096, Summary: "Start adding a passkey",
+		Description: "Needs the current password or a passkey confirmation. Returns WebAuthn creation options for navigator.credentials.create; authenticators that already hold one of the account's passkeys are excluded. 403 means the password is wrong or the confirmation expired."},
+		func(ctx context.Context, in *struct{ Body auth.PasskeyProof }) (*Output[auth.PasskeyOptions], error) {
+			return authResult(s.options.Auth.PasskeyRegistrationOptions(principal(ctx), in.Body))
+		})
+	huma.Register(s.API, huma.Operation{OperationID: "add-passkey", Method: "POST", Path: "/api/v1/auth/passkeys", DefaultStatus: 201, MaxBodyBytes: passkeyBodyBytes, Summary: "Add a passkey",
+		Description: "Finishes adding a passkey on the session that started it. 409 means the request expired, the passkey is already added, or the account has 20 passkeys."},
+		func(ctx context.Context, in *struct{ Body auth.PasskeyRegistration }) (*Output[auth.Passkey], error) {
+			return authResult(s.options.Auth.AddPasskey(principal(ctx), in.Body))
+		})
+	huma.Register(s.API, huma.Operation{OperationID: "rename-passkey", Method: "PATCH", Path: "/api/v1/auth/passkeys/{id}", MaxBodyBytes: 4096, Summary: "Rename a passkey"},
+		func(ctx context.Context, in *struct {
+			ID   string `path:"id" maxLength:"64"`
+			Body auth.PasskeyRename
+		}) (*Output[auth.Passkey], error) {
+			return authResult(s.options.Auth.RenamePasskey(principal(ctx), in.ID, in.Body.Name))
+		})
+	huma.Register(s.API, huma.Operation{OperationID: "remove-passkey", Method: "DELETE", Path: "/api/v1/auth/passkeys/{id}", DefaultStatus: 204, Summary: "Remove a passkey",
+		Description: "The passkey can no longer sign in. The password still can. 404 means it was already removed."},
+		func(ctx context.Context, in *passkeyIDInput) (*struct{}, error) {
+			if err := s.options.Auth.RemovePasskey(principal(ctx), in.ID); err != nil {
+				return nil, authError(err)
+			}
+			return nil, nil
+		})
+	huma.Register(s.API, huma.Operation{OperationID: "passkey-confirmation-options", Method: "POST", Path: "/api/v1/auth/passkeys/confirmation/options", Summary: "Start confirming with a passkey",
+		Description: "Returns WebAuthn request options for one of the signed-in account's passkeys. 409 means the account has no passkeys."},
+		func(ctx context.Context, _ *struct{}) (*Output[auth.PasskeyOptions], error) {
+			return authResult(s.options.Auth.PasskeyConfirmationOptions(principal(ctx)))
+		})
+	huma.Register(s.API, huma.Operation{OperationID: "confirm-passkey", Method: "POST", Path: "/api/v1/auth/passkeys/confirmation", MaxBodyBytes: passkeyBodyBytes, Summary: "Confirm with a passkey",
+		Description: "Returns a confirmation that stands in for the current password once, within five minutes, on this session: when adding a passkey, changing the password or deleting the account."},
+		func(ctx context.Context, in *struct{ Body auth.PasskeyAssertion }) (*Output[auth.PasskeyConfirmation], error) {
+			return authResult(s.options.Auth.ConfirmPasskey(principal(ctx), in.Body))
+		})
+	huma.Register(s.API, huma.Operation{OperationID: "start-desktop-handoff", Method: "POST", Path: "/api/v1/auth/handoff", MaxBodyBytes: 4096, Summary: "Sign a desktop app in from this browser",
+		Description: "Issues a one-time code for the desktop app that opened this page. The code is tied to the app's challenge, is valid for one minute, and works only while this session stays signed in."},
+		func(ctx context.Context, in *struct{ Body auth.HandoffStart }) (*Output[auth.HandoffCode], error) {
+			return authResult(s.options.Auth.StartHandoff(principal(ctx), in.Body))
+		})
+	huma.Register(s.API, huma.Operation{OperationID: "exchange-desktop-handoff", Method: "POST", Path: "/api/v1/auth/handoff/exchange", MaxBodyBytes: 4096, Summary: "Finish a desktop app sign-in",
+		Description: "Trades the code from the browser and the app's secret for a session of the app's own, set as the session cookie. 401 means the code expired, was already used, or doesn't match the secret."},
+		func(ctx context.Context, in *struct{ Body auth.HandoffExchange }) (*Output[auth.LoginResult], error) {
+			r := httpRequest(ctx)
+			return authResult(s.options.Auth.ExchangeHandoff(r.Writer, r.Request, in.Body))
+		})
+}
+
+func authResult[T any](v T, err error) (*Output[T], error) {
+	if err != nil {
+		return nil, authError(err)
+	}
+	return &Output[T]{Body: v}, nil
+}

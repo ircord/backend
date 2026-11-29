@@ -33,6 +33,7 @@ type PasswordResetResult struct {
 	Username        string `json:"username" doc:"The account's username, as stored."`
 	Status          string `json:"status" enum:"completed,pending" doc:"A completed reset updates the password in IRCord, the associated IRC server, and the saved IRC login. A pending reset gets up to three automatic attempts. Sign-in stays blocked until the reset finishes."`
 	SessionsRevoked int    `json:"sessionsRevoked" minimum:"0" doc:"Signed-in IRCord sessions that this reset signed out."`
+	PasskeysRemoved int    `json:"passkeysRemoved" minimum:"0" doc:"Passkeys of the account that this reset removed."`
 	Associated      bool   `json:"associated" doc:"Whether the account also has an account on the associated IRC server that the reset changes."`
 	Detail          string `json:"detail,omitempty" doc:"Why a reset is still pending."`
 }
@@ -83,11 +84,22 @@ func (s *Service) ResetPassword(ctx context.Context, username string, in Passwor
 		return PasswordResetResult{}, ErrUnavailable
 	}
 	result := PasswordResetResult{Username: account.Username, Status: ResetCompleted, Associated: s.options.Accounts != nil}
-	if result.SessionsRevoked, err = s.revokeAll(account.ID); err != nil {
-		// The saved intent still revokes every session when it finishes.
+	result.SessionsRevoked, err = s.revokeAll(account.ID)
+	// Passkeys go after the sessions: a passkey is only added on a signed-in session, so
+	// none can be added once this runs. A passkey an intruder added doesn't survive the reset.
+	removed, passkeyErr := s.store.DeletePasskeys(account.ID)
+	result.PasskeysRemoved = removed
+	if err != nil || passkeyErr != nil {
+		// The saved intent still revokes every session and removes the passkeys when it finishes.
 		result.Status, result.Detail = ResetPending, "Signing out existing sessions failed."+resetRecoveryDetail
+		if err == nil {
+			result.Detail = "Removing the account’s passkeys failed." + resetRecoveryDetail
+		}
 		s.audit(account.Username, ResetPending)
 		return result, nil
+	}
+	if removed > 0 {
+		slog.Info("Operator password reset removed passkeys", "target", account.Username, "passkeys", removed)
 	}
 	// finishOperation audits completion, and dropping an intent that can never finish.
 	err = s.finishOperation(ctx, op)

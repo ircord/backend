@@ -84,7 +84,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if s.options.Auth != nil && (r.URL.Path == "/api/v1/auth/signup" || r.URL.Path == "/api/v1/auth/login" || (r.Method == "GET" || r.Method == "HEAD") && (r.URL.Path == "/api/v1/auth/registration" || r.URL.Path == "/api/v1/auth/username")) {
+		if s.options.Auth != nil && publicAuthPath(r.Method, r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}

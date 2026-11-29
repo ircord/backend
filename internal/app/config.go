@@ -35,6 +35,8 @@ type config struct {
 	webPush         bool
 	uploads         uploadLimits
 	fileHost        fileHostPolicy
+	// passkeysOff says why passkeys are off, or is empty when they are on.
+	passkeysOff string
 }
 
 // uploadLimits is the operator's policy for stored uploads.
@@ -217,6 +219,9 @@ func loadConfig() (config, error) {
 	c.auth = auth.Options{TrustedProxies: trustedProxies, SecureCookies: publicURL.Scheme == "https", Registration: os.Getenv("IRCORD_ALLOW_REGISTRATION") != "false", RegistrationKey: registrationKey, RequireRegistrationKey: requireRegistrationKey}
 	c.origins = strings.Split(env("IRCORD_ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"), ",")
 	c.origins = append(c.origins, publicURL.Scheme+"://"+publicURL.Host)
+	if c.auth.Passkeys, c.passkeysOff, err = passkeyPolicy(publicURL, c.origins, os.Getenv); err != nil {
+		return config{}, err
+	}
 	c.media, err = linkmedia.FromEnv()
 	if err != nil {
 		return config{}, fmt.Errorf("configure link media: %w", err)

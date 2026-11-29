@@ -151,6 +151,12 @@ func (s *Service) finishOperation(ctx context.Context, op *credentialOperation) 
 		if err != nil {
 			return ErrUnavailable
 		}
+		// An operator reset also removes the account's passkeys.
+		if op.Reset {
+			if _, err := s.store.DeletePasskeys(op.Owner); err != nil {
+				return ErrUnavailable
+			}
+		}
 		if s.options.PasswordChanged != nil {
 			if err := s.options.PasswordChanged(op.Owner, op.Password); err != nil {
 				return ErrUnavailable
