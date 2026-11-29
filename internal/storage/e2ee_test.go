@@ -423,7 +423,7 @@ func TestE2EEAccountDeletion(t *testing.T) {
 	if _, _, err := s.PutE2EERecord("alice", 1, 1, []byte("record")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateE2EEPasskeyHandoff("alice"); err != nil {
+	if _, err := s.CreateE2EEPasskeyHandoff("alice", "k1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.MarkDeleting("alice"); err != nil {
