@@ -180,7 +180,7 @@ func (s *Server) registerE2EEPasskeys() {
 		})
 
 	huma.Register(s.API, op("create-e2ee-passkey-handoff", "POST", "/api/v1/e2ee/passkey-handoffs", "Start a passkey hand-off",
-		"Makes a single-use hand-off for one of your passkeys, with a random secret that can be taken for 5 minutes. A desktop app makes one before it opens a browser page to turn that passkey on: the page, signed in to the same account, takes the secret with an assertion of the passkey and seals it into its result, so the app knows that page made it. 404 means the passkey isn't yours or was removed; 409 means this account has 8 unexpired hand-offs; wait for them to expire."),
+		"Makes a single-use hand-off for one of your passkeys, with a random secret that can be taken for 5 minutes. A desktop app makes one before it opens a browser page to turn that passkey on: the page, signed in to the same account, takes the secret with an assertion of the passkey and seals it into its result, so the app knows that page made it. 404 means the passkey isn't yours or was removed, or passkeys are turned off; 409 means this account has 8 unexpired hand-offs; wait for them to expire."),
 		func(ctx context.Context, in *E2EEPasskeyHandoffInput) (*Output[E2EEPasskeyHandoff], error) {
 			store, err := s.e2eeStore()
 			if err != nil {
@@ -215,7 +215,7 @@ func (s *Server) registerE2EEPasskeys() {
 		})
 
 	huma.Register(s.API, passkeyBody(op("take-e2ee-passkey-handoff", "POST", "/api/v1/e2ee/passkey-handoffs/{handoffId}/take", "Take a passkey hand-off's secret",
-		"Checks an assertion of the hand-off's passkey for a challenge from this hand-off's challenge route on this session, then returns the secret and removes the hand-off, so the secret is released only once. 404 means the hand-off doesn't exist, expired, was already taken, or belongs to another account; 409 means the challenge expired or was already used; 422 means the assertion isn't one of the hand-off's passkey or couldn't be checked. A refused assertion leaves the hand-off; ask for a new challenge.")),
+		"Checks an assertion of the hand-off's passkey for a challenge from this hand-off's challenge route on this session, then returns the secret and removes the hand-off, so the secret is released only once. 404 means the hand-off doesn't exist, expired, was already taken, or belongs to another account, or passkeys are turned off; 409 means the challenge expired or was already used; 422 means the assertion isn't one of the hand-off's passkey or couldn't be checked. A refused assertion leaves the hand-off; ask for a new challenge.")),
 		func(ctx context.Context, in *E2EEPasskeyHandoffTakeInput) (*Output[E2EEPasskeyHandoffSecret], error) {
 			store, err := s.e2eeStore()
 			if err != nil {

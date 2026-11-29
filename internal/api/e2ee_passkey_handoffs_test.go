@@ -149,6 +149,20 @@ func TestE2EEPasskeyHandoffsOverHTTP(t *testing.T) {
 	take(browser, next.ID, options, key.answer(t, options), 404)
 	request(t, browser, "POST", base+"/"+next.ID+"/challenge", nil, 404)
 
+	// A hand-off for the second passkey allows only that passkey, and it releases the secret.
+	second := create(other.id)
+	options = challenge(browser, second.ID)
+	json.Unmarshal(options.Options, &allowed)
+	if len(allowed.AllowCredentials) != 1 || allowed.AllowCredentials[0].ID != base64.RawURLEncoding.EncodeToString(other.credential.ID) {
+		t.Fatalf("options for the second passkey: %s", options.Options)
+	}
+	take(browser, second.ID, options, key.answer(t, options), 422)
+	options = challenge(browser, second.ID)
+	json.Unmarshal(take(browser, second.ID, options, other.answer(t, options), 200), &got)
+	if !bytes.Equal(got.Secret, second.Secret) {
+		t.Fatalf("secret %x, want %x", got.Secret, second.Secret)
+	}
+
 	// Removing the passkey removes its hand-offs.
 	gone := create(other.id)
 	request(t, browser, "DELETE", server.URL+"/api/v1/auth/passkeys/"+other.id, nil, 204)
