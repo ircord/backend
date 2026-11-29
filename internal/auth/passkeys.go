@@ -111,8 +111,10 @@ const (
 
 type ceremony struct {
 	purpose, owner, session string
-	data                    webauthn.SessionData
-	expires                 time.Time
+	// handoff is the passkey hand-off an e2ee-handoff ceremony was started for.
+	handoff string
+	data    webauthn.SessionData
+	expires time.Time
 }
 
 type confirmation struct {

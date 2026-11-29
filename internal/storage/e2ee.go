@@ -164,8 +164,8 @@ func (s *Store) E2EEIdentity(owner string) (E2EEIdentity, error) {
 // PublishE2EEIdentity stores the account's first identity key. Publishing the
 // same key again changes nothing. A different key needs reset: the reset replaces
 // the identity, bumps its generation and removes every device, key package,
-// waiting Welcome, approval message, device list, passkey wrap and account
-// record of the old identity.
+// waiting Welcome, approval message, device list, passkey wrap, passkey
+// hand-off and account record of the old identity.
 func (s *Store) PublishE2EEIdentity(owner string, key []byte, reset bool) (E2EEIdentity, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -197,7 +197,7 @@ func (s *Store) PublishE2EEIdentity(owner string, key []byte, reset bool) (E2EEI
 		if _, err = tx.Exec("UPDATE e2ee_identities SET identity_key=?,generation=?,updated_ns=? WHERE owner=?", key, generation, now, owner); err != nil {
 			return E2EEIdentity{}, err
 		}
-		for _, table := range []string{"e2ee_devices", "e2ee_welcomes", "e2ee_approvals", "e2ee_device_lists", "e2ee_passkey_wraps", "e2ee_records"} {
+		for _, table := range []string{"e2ee_devices", "e2ee_welcomes", "e2ee_approvals", "e2ee_device_lists", "e2ee_passkey_wraps", "e2ee_passkey_handoffs", "e2ee_records"} {
 			if _, err = tx.Exec("DELETE FROM "+table+" WHERE owner=?", owner); err != nil {
 				return E2EEIdentity{}, err
 			}
