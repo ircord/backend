@@ -141,11 +141,17 @@ func TestPasskeyConfirmationHandoffOverHTTP(t *testing.T) {
 		var h auth.ConfirmHandoff
 		json.Unmarshal(request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", map[string]string{"action": action}, 201), &h)
 		request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/collect", nil, 409)
+		var view auth.ConfirmHandoffView
+		json.Unmarshal(request(t, browser, "GET", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID, nil, 200), &view)
+		if view.Action != action {
+			t.Fatalf("reading returned action %q, want %q", view.Action, action)
+		}
 		var done auth.ConfirmHandoffCompleted
 		json.Unmarshal(request(t, browser, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/complete", map[string]string{"confirmation": confirm()}, 200), &done)
 		if done.Action != action {
 			t.Fatalf("completing returned action %q, want %q", done.Action, action)
 		}
+		request(t, browser, "GET", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID, nil, 404)
 		request(t, browser, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/collect", nil, 404)
 		var c auth.PasskeyConfirmation
 		json.Unmarshal(request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/collect", nil, 200), &c)
@@ -159,6 +165,14 @@ func TestPasskeyConfirmationHandoffOverHTTP(t *testing.T) {
 	json.Unmarshal(request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", map[string]string{"action": "password"}, 201), &h)
 	stranger := cookieClient()
 	register(t, stranger, server.URL)
+	// The browser page reads the stored action before the passkey prompt; others can't.
+	var view auth.ConfirmHandoffView
+	json.Unmarshal(request(t, browser, "GET", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID, nil, 200), &view)
+	if view.Action != "password" || !view.ExpiresAt.Equal(h.ExpiresAt) {
+		t.Fatalf("read %+v for hand-off %+v", view, h)
+	}
+	request(t, stranger, "GET", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID, nil, 404)
+	request(t, cookieClient(), "GET", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID, nil, 401)
 	request(t, stranger, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/complete", map[string]string{"confirmation": "made-up"}, 404)
 	request(t, browser, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/complete", map[string]string{"confirmation": "made-up"}, 403)
 

@@ -13,9 +13,9 @@ import (
 // confirmation to complete the hand-off. The app then collects a confirmation of its own,
 // valid once, for five minutes, on the app's session.
 //
-// The app names the action when it starts the hand-off, and the page learns it from the
-// server when it completes the hand-off, so the words the person agrees to are the server's,
-// not the app's. The collected confirmation stands in for the current password only for that
+// The app names the action when it starts the hand-off. The page reads it from the server
+// before it asks for the passkey, so the words the person agrees to are the server's, not the
+// app's link's. The collected confirmation stands in for the current password only for that
 // action: changing the password, or deleting the account.
 const (
 	confirmHandoffLifetime    = 5 * time.Minute
@@ -37,7 +37,14 @@ var (
 
 // ConfirmHandoffStart names what the desktop app will use the confirmation for.
 type ConfirmHandoffStart struct {
-	Action string `json:"action" enum:"password,delete-account" doc:"password: the confirmation can only change the password. delete-account: it can only delete the account. The browser page shows the person this action."`
+	Action string `json:"action" enum:"password,delete-account" doc:"password: the confirmation can only change the password. delete-account: it can only delete the account. The browser page reads this action from the server and shows it before the passkey prompt."`
+}
+
+// ConfirmHandoffView is what the browser page reads about a hand-off before asking for the
+// passkey. It holds nothing that completes or collects the hand-off.
+type ConfirmHandoffView struct {
+	Action    string    `json:"action" enum:"password,delete-account" doc:"The action the app named when it started the hand-off. Show this, not the action in the app's link."`
+	ExpiresAt time.Time `json:"expiresAt" doc:"After this the hand-off can no longer be completed."`
 }
 
 // ConfirmHandoff is a hand-off the desktop app started. Give its ID to the browser page.
@@ -105,6 +112,26 @@ func (s *Service) StartConfirmHandoff(p Principal, in ConfirmHandoffStart) (Conf
 	return ConfirmHandoff{ID: id, ExpiresAt: expires.UTC()}, nil
 }
 
+// ReadConfirmHandoff shows the browser page, on any session of the same account, the action of
+// a hand-off that is still waiting for the browser, so the page can show it before the
+// passkey prompt and refuse a link that names another. An expired, completed or collected
+// hand-off, or another account's, is ErrConfirmHandoffGone.
+func (s *Service) ReadConfirmHandoff(p Principal, id string) (ConfirmHandoffView, error) {
+	if s.webauthn == nil {
+		return ConfirmHandoffView{}, ErrPasskeysOff
+	}
+	if !s.SessionActive(p) {
+		return ConfirmHandoffView{}, ErrSession
+	}
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	h, ok := s.confirmHandoffs[id]
+	if !ok || h.owner != p.Account.ID || h.confirmed || time.Now().After(h.expires) {
+		return ConfirmHandoffView{}, ErrConfirmHandoffGone
+	}
+	return ConfirmHandoffView{Action: h.action, ExpiresAt: h.expires.UTC()}, nil
+}
+
 // CompleteConfirmHandoff completes one of the account's hand-offs from the browser by
 // spending a confirmation made on the browser's session, which must not be the session that
 // started the hand-off. It returns the hand-off's action. A hand-off is completed once. A
@@ -127,8 +154,11 @@ func (s *Service) CompleteConfirmHandoff(p Principal, id string, in ConfirmHando
 	// Only a confirmation made in the browser completes a hand-off. One collected from
 	// another hand-off can't, so it can't be turned into one for another action.
 	c, ok := takePending(s.confirmations, in.Confirmation)
-	if !ok || c.owner != p.Account.ID || c.session != p.Session.ID || c.action != "" {
+	if !ok || c.owner != p.Account.ID || c.session != p.Session.ID {
 		return ConfirmHandoffCompleted{}, ErrConfirmation
+	}
+	if c.action != "" {
+		return ConfirmHandoffCompleted{}, ErrConfirmationAction
 	}
 	h.confirmed = true
 	s.confirmHandoffs[id] = h
@@ -137,8 +167,8 @@ func (s *Service) CompleteConfirmHandoff(p Principal, id string, in ConfirmHando
 
 // CollectConfirmHandoff trades a completed hand-off, on the session that started it, for a
 // confirmation of that session that works only for the hand-off's action. The hand-off is
-// removed, so it is collected once. While the
-// browser hasn't completed it, it stays and ErrConfirmHandoffPending is returned.
+// removed, so it is collected once. While the browser hasn't completed it, it stays and
+// ErrConfirmHandoffPending is returned.
 func (s *Service) CollectConfirmHandoff(p Principal, id string) (PasskeyConfirmation, error) {
 	if s.webauthn == nil {
 		return PasskeyConfirmation{}, ErrPasskeysOff

@@ -4,8 +4,7 @@
 
 ### New
 
-- Once your desktop app supports it, you can change your password or delete your account from the desktop app with a passkey. You confirm with the passkey in a browser page signed in to the same account, instead of entering your current password.
-- When a desktop app asks you to confirm with a passkey in the browser, it must say whether it is for changing your password or deleting your account, the browser page can show you which, and the confirmation works only for that.
+- Once your desktop app supports it, you can change your password or delete your account from the desktop app with a passkey. You confirm with the passkey in a browser page signed in to the same account. The page tells you which of the two the app asked for, and the confirmation works only for that one.
 
 ## v0.13.0 — 2026-11-30
 

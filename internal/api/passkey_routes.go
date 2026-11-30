@@ -43,7 +43,7 @@ func (s *Server) registerPasskeys() {
 		return authResult(s.options.Auth.Passkeys(principal(ctx)))
 	}, func(o *huma.Operation) { o.OperationID, o.Summary = "list-passkeys", "List your passkeys" })
 	huma.Register(s.API, huma.Operation{OperationID: "passkey-registration-options", Method: "POST", Path: "/api/v1/auth/passkeys/registration/options", MaxBodyBytes: 4096, Summary: "Start adding a passkey",
-		Description: "Needs the current password or a passkey confirmation. Returns WebAuthn creation options for navigator.credentials.create; authenticators that already hold one of the account's passkeys are excluded. 403 means the password is wrong or the confirmation expired."},
+		Description: "Needs the current password or a passkey confirmation. Returns WebAuthn creation options for navigator.credentials.create; authenticators that already hold one of the account's passkeys are excluded. 403 means the password is wrong, or the confirmation expired or was collected from a browser by a desktop app."},
 		func(ctx context.Context, in *struct{ Body auth.PasskeyProof }) (*Output[auth.PasskeyOptions], error) {
 			return authResult(s.options.Auth.PasskeyRegistrationOptions(principal(ctx), in.Body))
 		})
@@ -76,14 +76,19 @@ func (s *Server) registerPasskeys() {
 			return authResult(s.options.Auth.PasskeyConfirmationOptions(principal(ctx)))
 		})
 	huma.Register(s.API, huma.Operation{OperationID: "confirm-passkey", Method: "POST", Path: "/api/v1/auth/passkeys/confirmation", MaxBodyBytes: passkeyBodyBytes, Summary: "Confirm with a passkey",
-		Description: "Returns a confirmation that stands in for the current password once, within five minutes, on this session: when adding a passkey, signing a desktop app in, changing the password or deleting the account."},
+		Description: "Returns a confirmation that stands in for the current password once, within five minutes, on this session, on every route that takes a confirmation in place of the password: adding a passkey, signing a desktop app in, completing a desktop app's confirmation hand-off, changing the password and deleting the account."},
 		func(ctx context.Context, in *struct{ Body auth.PasskeyAssertion }) (*Output[auth.PasskeyConfirmation], error) {
 			return authResult(s.options.Auth.ConfirmPasskey(principal(ctx), in.Body))
 		})
 	huma.Register(s.API, huma.Operation{OperationID: "start-passkey-confirmation-handoff", Method: "POST", Path: "/api/v1/auth/passkeys/confirmation-handoffs", DefaultStatus: 201, MaxBodyBytes: 4096, Summary: "Ask a browser to confirm with a passkey",
-		Description: "For a desktop app that can't use passkeys itself. Starts a hand-off for one action on this session, valid for five minutes. Open a browser page with its ID: the page, signed in to the same account, confirms with a passkey and completes the hand-off. This session then collects a confirmation of its own that works only for that action. 404 means passkeys are turned off; 409 means the account has no passkeys or 8 hand-offs are waiting."},
+		Description: "For a desktop app that can't use passkeys itself. Starts a hand-off for one action on this session, valid for five minutes. Open a browser page with its ID: the page, signed in to the same account, reads the action, confirms with a passkey and completes the hand-off. This session then collects a confirmation of its own that works only for that action. 404 means passkeys are turned off; 409 means the account has no passkeys or 8 hand-offs are waiting; 422 means the action is missing or unknown; 429 means too many passkey requests."},
 		func(ctx context.Context, in *struct{ Body auth.ConfirmHandoffStart }) (*Output[auth.ConfirmHandoff], error) {
 			return authResult(s.options.Auth.StartConfirmHandoff(principal(ctx), in.Body))
+		})
+	huma.Register(s.API, huma.Operation{OperationID: "get-passkey-confirmation-handoff", Method: "GET", Path: "/api/v1/auth/passkeys/confirmation-handoffs/{id}", Summary: "Read a desktop app's passkey confirmation request",
+		Description: "For the browser page, on any session of the same account: returns the action the app named when it started the hand-off, so the page shows it before the passkey prompt and refuses a link that names another. 404 means the hand-off expired, was already completed or collected, belongs to another account, or passkeys are turned off."},
+		func(ctx context.Context, in *passkeyIDInput) (*Output[auth.ConfirmHandoffView], error) {
+			return authResult(s.options.Auth.ReadConfirmHandoff(principal(ctx), in.ID))
 		})
 	huma.Register(s.API, huma.Operation{OperationID: "complete-passkey-confirmation-handoff", Method: "POST", Path: "/api/v1/auth/passkeys/confirmation-handoffs/{id}/complete", MaxBodyBytes: 4096, Summary: "Confirm with a passkey for a desktop app",
 		Description: "Spends a passkey confirmation made on this session to complete a desktop app's hand-off for the same account, and returns the action the app named. A hand-off is completed once. 403 means the confirmation expired, belongs to another session or was collected from a hand-off, and the hand-off stays; 404 means the hand-off expired, was already completed, belongs to another account or was started on this session, or passkeys are turned off."},
@@ -101,7 +106,7 @@ func (s *Server) registerPasskeys() {
 			return authResult(s.options.Auth.CollectConfirmHandoff(principal(ctx), in.ID))
 		})
 	huma.Register(s.API, huma.Operation{OperationID: "start-desktop-handoff", Method: "POST", Path: "/api/v1/auth/handoff", MaxBodyBytes: 4096, Summary: "Sign a desktop app in from this browser",
-		Description: "Issues a one-time code for the desktop app that opened this page. Needs the current password or a passkey confirmation, unless this browser signed in within the last five minutes. The code is tied to the app's challenge, is valid for one minute, and works only while this session stays signed in. 403 means the password is wrong or the confirmation expired; 422 means no proof was given."},
+		Description: "Issues a one-time code for the desktop app that opened this page. Needs the current password or a passkey confirmation, unless this browser signed in within the last five minutes. The code is tied to the app's challenge, is valid for one minute, and works only while this session stays signed in. 403 means the password is wrong, or the confirmation expired or was collected from a browser by a desktop app; 422 means no proof was given."},
 		func(ctx context.Context, in *struct{ Body auth.HandoffStart }) (*Output[auth.HandoffCode], error) {
 			return authResult(s.options.Auth.StartHandoff(principal(ctx), in.Body))
 		})

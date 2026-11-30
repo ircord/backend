@@ -96,7 +96,8 @@ type PasskeyProof struct {
 }
 
 // PasskeyConfirmation proves that the account's owner just used one of its passkeys. It
-// stands in for the current password once, on the session that made it.
+// stands in for the current password once, on the session that made it. One collected from a
+// desktop hand-off stands in only for the hand-off's action.
 type PasskeyConfirmation struct {
 	Confirmation string    `json:"confirmation"`
 	ExpiresAt    time.Time `json:"expiresAt"`

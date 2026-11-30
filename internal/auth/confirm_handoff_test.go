@@ -30,6 +30,20 @@ func TestConfirmHandoffGivesTheAppAConfirmationOfItsOwn(t *testing.T) {
 		t.Fatalf("unexpected hand-off %+v", h)
 	}
 
+	// The browser page reads the stored action before asking for a passkey; another
+	// account and an unknown ID read nothing.
+	if v, err := s.ReadConfirmHandoff(browser, h.ID); err != nil {
+		t.Fatal(err)
+	} else if v.Action != ConfirmActionPassword || !v.ExpiresAt.Equal(h.ExpiresAt) {
+		t.Fatalf("read %+v for hand-off %+v", v, h)
+	}
+	if _, err := s.ReadConfirmHandoff(bob, h.ID); !errors.Is(err, ErrConfirmHandoffGone) {
+		t.Fatalf("another account read the hand-off: %v", err)
+	}
+	if _, err := s.ReadConfirmHandoff(browser, "made-up"); !errors.Is(err, ErrConfirmHandoffGone) {
+		t.Fatalf("read a made-up hand-off: %v", err)
+	}
+
 	// Nothing to collect before the browser completes it.
 	if _, err := s.CollectConfirmHandoff(app, h.ID); !errors.Is(err, ErrConfirmHandoffPending) {
 		t.Fatalf("collected an uncompleted hand-off: %v", err)
@@ -80,6 +94,9 @@ func TestConfirmHandoffGivesTheAppAConfirmationOfItsOwn(t *testing.T) {
 	}
 	if _, err := s.CompleteConfirmHandoff(browser, h.ID, ConfirmHandoffCompletion{Confirmation: browserConfirmed}); !errors.Is(err, ErrConfirmHandoffGone) {
 		t.Fatalf("a spent confirmation was replayed: %v", err)
+	}
+	if _, err := s.ReadConfirmHandoff(browser, h.ID); !errors.Is(err, ErrConfirmHandoffGone) {
+		t.Fatalf("a completed hand-off was still readable: %v", err)
 	}
 
 	// Only the app's session collects it, and only once.
@@ -211,7 +228,7 @@ func TestConfirmHandoffConfirmationOnlyWorksForItsAction(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := collectedConfirmation(t, s, app, browser, key, ConfirmActionPassword)
-	if _, err := s.CompleteConfirmHandoff(app, h.ID, ConfirmHandoffCompletion{Confirmation: c.Confirmation}); !errors.Is(err, ErrConfirmation) {
+	if _, err := s.CompleteConfirmHandoff(app, h.ID, ConfirmHandoffCompletion{Confirmation: c.Confirmation}); !errors.Is(err, ErrConfirmationAction) {
 		t.Fatalf("a collected confirmation completed a hand-off: %v", err)
 	}
 	if _, err := s.CollectConfirmHandoff(otherApp, h.ID); !errors.Is(err, ErrConfirmHandoffPending) {
@@ -266,6 +283,9 @@ func TestConfirmHandoffExpires(t *testing.T) {
 	}
 	if _, err := s.CollectConfirmHandoff(app, h.ID); !errors.Is(err, ErrConfirmHandoffGone) {
 		t.Fatalf("an expired hand-off was collected: %v", err)
+	}
+	if _, err := s.ReadConfirmHandoff(browser, h.ID); !errors.Is(err, ErrConfirmHandoffGone) {
+		t.Fatalf("an expired hand-off was readable: %v", err)
 	}
 
 	// A completed hand-off that expired before the app collected it gives nothing.
@@ -338,6 +358,9 @@ func TestConfirmHandoffWhenPasskeysAreOff(t *testing.T) {
 	app := signedUp(t, s, "alice")
 	if _, err := s.StartConfirmHandoff(app, ConfirmHandoffStart{Action: ConfirmActionPassword}); !errors.Is(err, ErrPasskeysOff) {
 		t.Fatalf("started a hand-off with passkeys off: %v", err)
+	}
+	if _, err := s.ReadConfirmHandoff(app, "x"); !errors.Is(err, ErrPasskeysOff) {
+		t.Fatalf("read a hand-off with passkeys off: %v", err)
 	}
 	if _, err := s.CompleteConfirmHandoff(app, "x", ConfirmHandoffCompletion{Confirmation: "y"}); !errors.Is(err, ErrPasskeysOff) {
 		t.Fatalf("completed a hand-off with passkeys off: %v", err)
