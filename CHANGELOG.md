@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.13.0 — 2026-11-30
+
 ### New
 
 - Once your desktop app supports it, you can turn on a passkey for adding devices to your encrypted chats from the desktop app, through a browser page signed in to the same account where you confirm with that passkey.
