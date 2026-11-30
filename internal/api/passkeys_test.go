@@ -109,7 +109,7 @@ func TestPasskeyConfirmationHandoffOverHTTP(t *testing.T) {
 	app.options.Auth = service
 	desktop := cookieClient()
 	account := register(t, desktop, server.URL)
-	request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", nil, 409)
+	request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", map[string]string{"action": "password"}, 409)
 
 	device := virtualwebauthn.NewAuthenticatorWithOptions(virtualwebauthn.AuthenticatorOptions{UserHandle: []byte(account.Account.ID)})
 	credential := virtualwebauthn.NewCredential(virtualwebauthn.KeyTypeEC2)
@@ -136,12 +136,16 @@ func TestPasskeyConfirmationHandoffOverHTTP(t *testing.T) {
 		json.Unmarshal(request(t, browser, "POST", server.URL+"/api/v1/auth/passkeys/confirmation", map[string]any{"ceremony": options.Ceremony, "credential": json.RawMessage(virtualwebauthn.CreateAssertionResponse(testPasskeyRP, device, credential, *assertion))}, 200), &confirmed)
 		return confirmed.Confirmation
 	}
-	handoff := func() string {
+	handoff := func(action string) string {
 		t.Helper()
 		var h auth.ConfirmHandoff
-		json.Unmarshal(request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", nil, 201), &h)
+		json.Unmarshal(request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", map[string]string{"action": action}, 201), &h)
 		request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/collect", nil, 409)
-		request(t, browser, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/complete", map[string]string{"confirmation": confirm()}, 204)
+		var done auth.ConfirmHandoffCompleted
+		json.Unmarshal(request(t, browser, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/complete", map[string]string{"confirmation": confirm()}, 200), &done)
+		if done.Action != action {
+			t.Fatalf("completing returned action %q, want %q", done.Action, action)
+		}
 		request(t, browser, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/collect", nil, 404)
 		var c auth.PasskeyConfirmation
 		json.Unmarshal(request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/collect", nil, 200), &c)
@@ -150,22 +154,36 @@ func TestPasskeyConfirmationHandoffOverHTTP(t *testing.T) {
 	}
 
 	// Signed out, nothing works; another account's browser can't complete the hand-off.
-	request(t, cookieClient(), "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", nil, 401)
+	request(t, cookieClient(), "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", map[string]string{"action": "password"}, 401)
 	var h auth.ConfirmHandoff
-	json.Unmarshal(request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", nil, 201), &h)
+	json.Unmarshal(request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", map[string]string{"action": "password"}, 201), &h)
 	stranger := cookieClient()
 	register(t, stranger, server.URL)
 	request(t, stranger, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/complete", map[string]string{"confirmation": "made-up"}, 404)
 	request(t, browser, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/complete", map[string]string{"confirmation": "made-up"}, 403)
 
+	// The action is required and must be one the server knows.
+	request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", nil, 422)
+	request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", map[string]string{"action": "add-passkey"}, 422)
+
+	// A confirmation collected for one action is refused by every other route, and spent.
+	wrong := handoff("password")
+	if !strings.Contains(string(request(t, desktop, "DELETE", server.URL+"/api/v1/auth/account", map[string]string{"confirmation": wrong}, 403)), "made for something else") {
+		t.Fatal("deleting the account with a password confirmation wasn't refused for its action")
+	}
+	request(t, desktop, "POST", server.URL+"/api/v1/auth/password", map[string]string{"confirmation": wrong, "password": "battery-staple-horse"}, 403)
+	request(t, desktop, "POST", server.URL+"/api/v1/auth/password", map[string]string{"confirmation": handoff("delete-account"), "password": "battery-staple-horse"}, 403)
+	request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/registration/options", map[string]string{"confirmation": handoff("password")}, 403)
+	request(t, desktop, "POST", server.URL+"/api/v1/auth/handoff", map[string]string{"challenge": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU", "confirmation": handoff("delete-account")}, 403)
+
 	// The collected confirmation changes the password from the app, once.
-	confirmed := handoff()
+	confirmed := handoff("password")
 	request(t, desktop, "POST", server.URL+"/api/v1/auth/password", map[string]string{"confirmation": confirmed, "password": "battery-staple-horse"}, 204)
 	request(t, desktop, "POST", server.URL+"/api/v1/auth/password", map[string]string{"confirmation": confirmed, "password": "another-staple-horse"}, 403)
 
 	// The password change signed the browser out; sign it in again with the new password.
 	request(t, browser, "POST", server.URL+"/api/v1/auth/login", map[string]string{"username": account.Username, "password": "battery-staple-horse"}, 200)
-	request(t, desktop, "DELETE", server.URL+"/api/v1/auth/account", map[string]string{"confirmation": handoff()}, 204)
+	request(t, desktop, "DELETE", server.URL+"/api/v1/auth/account", map[string]string{"confirmation": handoff("delete-account")}, 204)
 	request(t, browser, "GET", server.URL+"/api/v1/bootstrap", nil, 401)
 }
 
@@ -189,9 +207,9 @@ func TestPasskeyConfirmationHandoffLimitOverHTTP(t *testing.T) {
 	request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys", map[string]any{"ceremony": options.Ceremony, "name": "Laptop", "credential": json.RawMessage(virtualwebauthn.CreateAttestationResponse(testPasskeyRP, device, credential, *creation))}, 201)
 
 	for i := 0; i < 8; i++ {
-		request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", nil, 201)
+		request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", map[string]string{"action": "password"}, 201)
 	}
-	if !strings.Contains(string(request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", nil, 409)), "Too many passkey confirmations") {
+	if !strings.Contains(string(request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", map[string]string{"action": "password"}, 409)), "Too many passkey confirmations") {
 		t.Fatal("the ninth hand-off wasn't refused for the limit")
 	}
 }

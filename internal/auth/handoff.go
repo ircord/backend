@@ -35,7 +35,7 @@ var ErrHandoffFailed = errors.New("that sign-in from the browser expired or was 
 type HandoffStart struct {
 	Challenge    string `json:"challenge" minLength:"43" maxLength:"43" pattern:"^[A-Za-z0-9_-]{43}$" doc:"The desktop app's challenge: the SHA-256 of its secret, base64url-encoded without padding."`
 	Password     string `json:"password,omitempty" maxLength:"256" writeOnly:"true" doc:"The account's current password. Needed unless confirmation is given or this browser signed in within the last five minutes."`
-	Confirmation string `json:"confirmation,omitempty" maxLength:"64" writeOnly:"true" doc:"A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser, in place of the password."`
+	Confirmation string `json:"confirmation,omitempty" maxLength:"64" writeOnly:"true" doc:"A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, in place of the password."`
 }
 
 // HandoffCode is the one-time code the browser page gives the desktop app.
@@ -71,7 +71,7 @@ func (s *Service) StartHandoff(p Principal, in HandoffStart) (HandoffCode, error
 		return HandoffCode{}, ErrLimited
 	}
 	if fresh := time.Since(p.Session.CreatedAt) < handoffFreshSignIn; !fresh || in.Password != "" || in.Confirmation != "" {
-		if err := s.prove(p, in.Password, in.Confirmation); err != nil {
+		if err := s.prove(p, in.Password, in.Confirmation, ""); err != nil {
 			return HandoffCode{}, err
 		}
 	}

@@ -76,30 +76,27 @@ func (s *Server) registerPasskeys() {
 			return authResult(s.options.Auth.PasskeyConfirmationOptions(principal(ctx)))
 		})
 	huma.Register(s.API, huma.Operation{OperationID: "confirm-passkey", Method: "POST", Path: "/api/v1/auth/passkeys/confirmation", MaxBodyBytes: passkeyBodyBytes, Summary: "Confirm with a passkey",
-		Description: "Returns a confirmation that stands in for the current password once, within five minutes, on this session: when adding a passkey, changing the password or deleting the account."},
+		Description: "Returns a confirmation that stands in for the current password once, within five minutes, on this session: when adding a passkey, signing a desktop app in, changing the password or deleting the account."},
 		func(ctx context.Context, in *struct{ Body auth.PasskeyAssertion }) (*Output[auth.PasskeyConfirmation], error) {
 			return authResult(s.options.Auth.ConfirmPasskey(principal(ctx), in.Body))
 		})
-	huma.Register(s.API, huma.Operation{OperationID: "start-passkey-confirmation-handoff", Method: "POST", Path: "/api/v1/auth/passkeys/confirmation-handoffs", DefaultStatus: 201, Summary: "Ask a browser to confirm with a passkey",
-		Description: "For a desktop app that can't use passkeys itself. Starts a hand-off on this session, valid for five minutes. Open a browser page with its ID: the page, signed in to the same account, confirms with a passkey and completes the hand-off. This session then collects a confirmation of its own. 404 means passkeys are turned off; 409 means the account has no passkeys or 8 hand-offs are waiting."},
-		func(ctx context.Context, _ *struct{}) (*Output[auth.ConfirmHandoff], error) {
-			return authResult(s.options.Auth.StartConfirmHandoff(principal(ctx)))
+	huma.Register(s.API, huma.Operation{OperationID: "start-passkey-confirmation-handoff", Method: "POST", Path: "/api/v1/auth/passkeys/confirmation-handoffs", DefaultStatus: 201, MaxBodyBytes: 4096, Summary: "Ask a browser to confirm with a passkey",
+		Description: "For a desktop app that can't use passkeys itself. Starts a hand-off for one action on this session, valid for five minutes. Open a browser page with its ID: the page, signed in to the same account, confirms with a passkey and completes the hand-off. This session then collects a confirmation of its own that works only for that action. 404 means passkeys are turned off; 409 means the account has no passkeys or 8 hand-offs are waiting."},
+		func(ctx context.Context, in *struct{ Body auth.ConfirmHandoffStart }) (*Output[auth.ConfirmHandoff], error) {
+			return authResult(s.options.Auth.StartConfirmHandoff(principal(ctx), in.Body))
 		})
-	huma.Register(s.API, huma.Operation{OperationID: "complete-passkey-confirmation-handoff", Method: "POST", Path: "/api/v1/auth/passkeys/confirmation-handoffs/{id}/complete", DefaultStatus: 204, MaxBodyBytes: 4096, Summary: "Confirm with a passkey for a desktop app",
-		Description: "Spends a passkey confirmation made on this session to complete a desktop app's hand-off for the same account. A hand-off is completed once. 403 means the confirmation expired or belongs to another session, and the hand-off stays; 404 means the hand-off expired, was already completed, belongs to another account or was started on this session, or passkeys are turned off."},
+	huma.Register(s.API, huma.Operation{OperationID: "complete-passkey-confirmation-handoff", Method: "POST", Path: "/api/v1/auth/passkeys/confirmation-handoffs/{id}/complete", MaxBodyBytes: 4096, Summary: "Confirm with a passkey for a desktop app",
+		Description: "Spends a passkey confirmation made on this session to complete a desktop app's hand-off for the same account, and returns the action the app named. A hand-off is completed once. 403 means the confirmation expired, belongs to another session or was collected from a hand-off, and the hand-off stays; 404 means the hand-off expired, was already completed, belongs to another account or was started on this session, or passkeys are turned off."},
 		// The ID is declared inline: huma doesn't read path parameters from an embedded
 		// struct next to a body.
 		func(ctx context.Context, in *struct {
 			ID   string `path:"id" maxLength:"64"`
 			Body auth.ConfirmHandoffCompletion
-		}) (*struct{}, error) {
-			if err := s.options.Auth.CompleteConfirmHandoff(principal(ctx), in.ID, in.Body); err != nil {
-				return nil, authError(err)
-			}
-			return nil, nil
+		}) (*Output[auth.ConfirmHandoffCompleted], error) {
+			return authResult(s.options.Auth.CompleteConfirmHandoff(principal(ctx), in.ID, in.Body))
 		})
 	huma.Register(s.API, huma.Operation{OperationID: "collect-passkey-confirmation-handoff", Method: "POST", Path: "/api/v1/auth/passkeys/confirmation-handoffs/{id}/collect", Summary: "Collect a passkey confirmation from the browser",
-		Description: "On the session that started the hand-off, once the browser completed it, returns a confirmation that stands in for the current password once, within five minutes, on this session, for example when changing the password or deleting the account. The hand-off is removed. 409 means the browser hasn't completed it yet; ask again. 404 means the hand-off expired, was already collected, belongs to another session, or passkeys are turned off."},
+		Description: "On the session that started the hand-off, once the browser completed it, returns a confirmation that stands in for the current password once, within five minutes, on this session, only for the hand-off's action: POST /api/v1/auth/password for password, DELETE /api/v1/auth/account for delete-account. The hand-off is removed. 409 means the browser hasn't completed it yet; ask again. 404 means the hand-off expired, was already collected, belongs to another session, or passkeys are turned off."},
 		func(ctx context.Context, in *passkeyIDInput) (*Output[auth.PasskeyConfirmation], error) {
 			return authResult(s.options.Auth.CollectConfirmHandoff(principal(ctx), in.ID))
 		})

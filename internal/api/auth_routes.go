@@ -39,7 +39,7 @@ func authError(err error) error {
 		return huma.Error401Unauthorized(capitalize(err.Error()))
 	case errors.Is(err, auth.ErrLimited):
 		return huma.Error429TooManyRequests(capitalize(err.Error()))
-	case errors.Is(err, auth.ErrRegistration), errors.Is(err, auth.ErrRegistrationKey), errors.Is(err, auth.ErrWrongPassword), errors.Is(err, auth.ErrConfirmation):
+	case errors.Is(err, auth.ErrRegistration), errors.Is(err, auth.ErrRegistrationKey), errors.Is(err, auth.ErrWrongPassword), errors.Is(err, auth.ErrConfirmation), errors.Is(err, auth.ErrConfirmationAction):
 		return huma.Error403Forbidden(capitalize(err.Error()))
 	case errors.Is(err, auth.ErrDeviceGone), errors.Is(err, auth.ErrPasskeyGone), errors.Is(err, auth.ErrPasskeysOff), errors.Is(err, auth.ErrConfirmHandoffGone):
 		return huma.Error404NotFound(capitalize(err.Error()))
@@ -169,7 +169,7 @@ func (s *Server) registerAuth() {
 		}
 		return nil, nil
 	})
-	huma.Register(s.API, huma.Operation{OperationID: "delete-account", Method: "DELETE", Path: "/api/v1/auth/account", DefaultStatus: 204, MaxBodyBytes: 4096, Summary: "Delete your account", Description: "Requires the account's current password, or a passkey confirmation in its place. 403 means the password is wrong or the confirmation expired."}, func(ctx context.Context, in *struct{ Body AccountDeletion }) (*struct{}, error) {
+	huma.Register(s.API, huma.Operation{OperationID: "delete-account", Method: "DELETE", Path: "/api/v1/auth/account", DefaultStatus: 204, MaxBodyBytes: 4096, Summary: "Delete your account", Description: "Requires the account's current password, or a passkey confirmation in its place. 403 means the password is wrong, or the confirmation expired or was collected from a browser for another action."}, func(ctx context.Context, in *struct{ Body AccountDeletion }) (*struct{}, error) {
 		if err := s.options.Auth.DeleteOwn(principal(ctx), in.Body.Password, in.Body.Confirmation); err != nil {
 			return nil, authError(err)
 		}

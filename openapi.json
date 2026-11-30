@@ -99,7 +99,7 @@
             "type": "string"
           },
           "confirmation": {
-            "description": "A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser, in place of the password.",
+            "description": "A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser for the delete-account action, in place of the password.",
             "maxLength": 64,
             "type": "string",
             "writeOnly": true
@@ -1857,6 +1857,32 @@
         ],
         "type": "object"
       },
+      "ConfirmHandoffCompleted": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ConfirmHandoffCompleted.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "action": {
+            "description": "The action the app named when it started the hand-off. The app's confirmation works only for this action.",
+            "enum": [
+              "password",
+              "delete-account"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
       "ConfirmHandoffCompletion": {
         "additionalProperties": false,
         "properties": {
@@ -1879,6 +1905,32 @@
         },
         "required": [
           "confirmation"
+        ],
+        "type": "object"
+      },
+      "ConfirmHandoffStart": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ConfirmHandoffStart.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "action": {
+            "description": "password: the confirmation can only change the password. delete-account: it can only delete the account. The browser page shows the person this action.",
+            "enum": [
+              "password",
+              "delete-account"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
         ],
         "type": "object"
       },
@@ -5993,7 +6045,7 @@
             "type": "string"
           },
           "confirmation": {
-            "description": "A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser, in place of the password.",
+            "description": "A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, in place of the password.",
             "maxLength": 64,
             "type": "string",
             "writeOnly": true
@@ -9913,7 +9965,7 @@
             "type": "string"
           },
           "confirmation": {
-            "description": "A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser, in place of the password.",
+            "description": "A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, in place of the password.",
             "maxLength": 64,
             "type": "string",
             "writeOnly": true
@@ -9997,7 +10049,7 @@
             "type": "string"
           },
           "confirmation": {
-            "description": "A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser, in place of the current password.",
+            "description": "A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser for the password action, in place of the current password.",
             "maxLength": 64,
             "type": "string",
             "writeOnly": true
@@ -20107,7 +20159,7 @@
     },
     "/api/v1/auth/account": {
       "delete": {
-        "description": "Requires the account's current password, or a passkey confirmation in its place. 403 means the password is wrong or the confirmation expired.",
+        "description": "Requires the account's current password, or a passkey confirmation in its place. 403 means the password is wrong, or the confirmation expired or was collected from a browser for another action.",
         "operationId": "delete-account",
         "requestBody": {
           "content": {
@@ -21758,7 +21810,7 @@
     },
     "/api/v1/auth/passkeys/confirmation": {
       "post": {
-        "description": "Returns a confirmation that stands in for the current password once, within five minutes, on this session: when adding a passkey, changing the password or deleting the account.",
+        "description": "Returns a confirmation that stands in for the current password once, within five minutes, on this session: when adding a passkey, signing a desktop app in, changing the password or deleting the account.",
         "operationId": "confirm-passkey",
         "requestBody": {
           "content": {
@@ -21915,8 +21967,18 @@
     },
     "/api/v1/auth/passkeys/confirmation-handoffs": {
       "post": {
-        "description": "For a desktop app that can't use passkeys itself. Starts a hand-off on this session, valid for five minutes. Open a browser page with its ID: the page, signed in to the same account, confirms with a passkey and completes the hand-off. This session then collects a confirmation of its own. 404 means passkeys are turned off; 409 means the account has no passkeys or 8 hand-offs are waiting.",
+        "description": "For a desktop app that can't use passkeys itself. Starts a hand-off for one action on this session, valid for five minutes. Open a browser page with its ID: the page, signed in to the same account, confirms with a passkey and completes the hand-off. This session then collects a confirmation of its own that works only for that action. 404 means passkeys are turned off; 409 means the account has no passkeys or 8 hand-offs are waiting.",
         "operationId": "start-passkey-confirmation-handoff",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmHandoffStart"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "201": {
             "content": {
@@ -22062,7 +22124,7 @@
     },
     "/api/v1/auth/passkeys/confirmation-handoffs/{id}/collect": {
       "post": {
-        "description": "On the session that started the hand-off, once the browser completed it, returns a confirmation that stands in for the current password once, within five minutes, on this session, for example when changing the password or deleting the account. The hand-off is removed. 409 means the browser hasn't completed it yet; ask again. 404 means the hand-off expired, was already collected, belongs to another session, or passkeys are turned off.",
+        "description": "On the session that started the hand-off, once the browser completed it, returns a confirmation that stands in for the current password once, within five minutes, on this session, only for the hand-off's action: POST /api/v1/auth/password for password, DELETE /api/v1/auth/account for delete-account. The hand-off is removed. 409 means the browser hasn't completed it yet; ask again. 404 means the hand-off expired, was already collected, belongs to another session, or passkeys are turned off.",
         "operationId": "collect-passkey-confirmation-handoff",
         "parameters": [
           {
@@ -22220,7 +22282,7 @@
     },
     "/api/v1/auth/passkeys/confirmation-handoffs/{id}/complete": {
       "post": {
-        "description": "Spends a passkey confirmation made on this session to complete a desktop app's hand-off for the same account. A hand-off is completed once. 403 means the confirmation expired or belongs to another session, and the hand-off stays; 404 means the hand-off expired, was already completed, belongs to another account or was started on this session, or passkeys are turned off.",
+        "description": "Spends a passkey confirmation made on this session to complete a desktop app's hand-off for the same account, and returns the action the app named. A hand-off is completed once. 403 means the confirmation expired, belongs to another session or was collected from a hand-off, and the hand-off stays; 404 means the hand-off expired, was already completed, belongs to another account or was started on this session, or passkeys are turned off.",
         "operationId": "complete-passkey-confirmation-handoff",
         "parameters": [
           {
@@ -22244,8 +22306,15 @@
           "required": true
         },
         "responses": {
-          "204": {
-            "description": "No Content"
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmHandoffCompleted"
+                }
+              }
+            },
+            "description": "OK"
           },
           "400": {
             "content": {
