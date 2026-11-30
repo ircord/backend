@@ -45,7 +45,7 @@ type SignupCredentials struct {
 }
 type PasswordChange struct {
 	Current      string `json:"current,omitempty" maxLength:"256" writeOnly:"true" doc:"The current password. Needed unless confirmation is given."`
-	Confirmation string `json:"confirmation,omitempty" maxLength:"64" writeOnly:"true" doc:"A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, in place of the current password."`
+	Confirmation string `json:"confirmation,omitempty" maxLength:"64" writeOnly:"true" doc:"A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser, in place of the current password."`
 	Password     string `json:"password" minLength:"1" maxLength:"256" writeOnly:"true"`
 }
 type UsernameCheck struct {
@@ -128,6 +128,8 @@ type Service struct {
 	ceremonies    map[string]ceremony
 	confirmations map[string]confirmation
 	handoffs      map[string]handoff
+	// confirmHandoffs are passkey confirmations a desktop app asked a browser page for.
+	confirmHandoffs map[string]confirmHandoff
 
 	// presenceLocks keep an account's "last device signed out" check and a new sign-in in
 	// order, so a sign-in can't land between the check and SignedOut.
@@ -154,7 +156,7 @@ func New(store *storage.Store, options Options) *Service {
 	key := options.RegistrationKey
 	options.RegistrationKey = ""
 	s := &Service{registrationKeyHash: sha256.Sum256([]byte(key)), registrationKeySet: key != "", registrationKeyRequired: options.RequireRegistrationKey || key != "", store: store, options: options, attempts: map[string]attempt{}, watchers: map[string]map[string]context.CancelFunc{},
-		signIns: map[string]ceremony{}, ceremonies: map[string]ceremony{}, confirmations: map[string]confirmation{}, handoffs: map[string]handoff{}}
+		signIns: map[string]ceremony{}, ceremonies: map[string]ceremony{}, confirmations: map[string]confirmation{}, handoffs: map[string]handoff{}, confirmHandoffs: map[string]confirmHandoff{}}
 	if options.TrackOrigins {
 		s.origins = newOriginTracker(store)
 	}

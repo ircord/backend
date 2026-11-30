@@ -99,3 +99,99 @@ func TestPasskeyRoutesWhenOff(t *testing.T) {
 	request(t, client, "GET", server.URL+"/api/v1/auth/passkeys", nil, 200)
 	request(t, client, "POST", server.URL+"/api/v1/auth/passkeys/registration/options", map[string]string{"password": "correct-horse-battery"}, 404)
 }
+
+// A desktop app changes the password and deletes the account with a passkey confirmation it
+// collected from a browser signed in to the same account.
+func TestPasskeyConfirmationHandoffOverHTTP(t *testing.T) {
+	app, server, store, _ := authenticatedApp(t)
+	service := auth.New(store, auth.Options{Registration: true, Passkeys: &auth.PasskeyConfig{RPID: "localhost", Origins: []string{"http://localhost:3000"}}})
+	defer service.Close()
+	app.options.Auth = service
+	desktop := cookieClient()
+	account := register(t, desktop, server.URL)
+	request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", nil, 409)
+
+	device := virtualwebauthn.NewAuthenticatorWithOptions(virtualwebauthn.AuthenticatorOptions{UserHandle: []byte(account.Account.ID)})
+	credential := virtualwebauthn.NewCredential(virtualwebauthn.KeyTypeEC2)
+	device.AddCredential(credential)
+	var options auth.PasskeyOptions
+	json.Unmarshal(request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/registration/options", map[string]string{"password": account.Password}, 200), &options)
+	creation, err := virtualwebauthn.ParseAttestationOptions(string(options.Options))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys", map[string]any{"ceremony": options.Ceremony, "name": "Laptop", "credential": json.RawMessage(virtualwebauthn.CreateAttestationResponse(testPasskeyRP, device, credential, *creation))}, 201)
+
+	browser := cookieClient()
+	request(t, browser, "POST", server.URL+"/api/v1/auth/login", account.credentials(), 200)
+	confirm := func() string {
+		t.Helper()
+		json.Unmarshal(request(t, browser, "POST", server.URL+"/api/v1/auth/passkeys/confirmation/options", nil, 200), &options)
+		assertion, err := virtualwebauthn.ParseAssertionOptions(string(options.Options))
+		if err != nil {
+			t.Fatal(err)
+		}
+		credential.Counter++
+		var confirmed auth.PasskeyConfirmation
+		json.Unmarshal(request(t, browser, "POST", server.URL+"/api/v1/auth/passkeys/confirmation", map[string]any{"ceremony": options.Ceremony, "credential": json.RawMessage(virtualwebauthn.CreateAssertionResponse(testPasskeyRP, device, credential, *assertion))}, 200), &confirmed)
+		return confirmed.Confirmation
+	}
+	handoff := func() string {
+		t.Helper()
+		var h auth.ConfirmHandoff
+		json.Unmarshal(request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", nil, 201), &h)
+		request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/collect", nil, 409)
+		request(t, browser, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/complete", map[string]string{"confirmation": confirm()}, 204)
+		request(t, browser, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/collect", nil, 404)
+		var c auth.PasskeyConfirmation
+		json.Unmarshal(request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/collect", nil, 200), &c)
+		request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/collect", nil, 404)
+		return c.Confirmation
+	}
+
+	// Signed out, nothing works; another account's browser can't complete the hand-off.
+	request(t, cookieClient(), "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", nil, 401)
+	var h auth.ConfirmHandoff
+	json.Unmarshal(request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", nil, 201), &h)
+	stranger := cookieClient()
+	register(t, stranger, server.URL)
+	request(t, stranger, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/complete", map[string]string{"confirmation": "made-up"}, 404)
+	request(t, browser, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs/"+h.ID+"/complete", map[string]string{"confirmation": "made-up"}, 403)
+
+	// The collected confirmation changes the password from the app, once.
+	confirmed := handoff()
+	request(t, desktop, "POST", server.URL+"/api/v1/auth/password", map[string]string{"confirmation": confirmed, "password": "battery-staple-horse"}, 204)
+	request(t, desktop, "POST", server.URL+"/api/v1/auth/password", map[string]string{"confirmation": confirmed, "password": "another-staple-horse"}, 403)
+
+	// The password change signed the browser out; sign it in again with the new password.
+	request(t, browser, "POST", server.URL+"/api/v1/auth/login", map[string]string{"username": account.Username, "password": "battery-staple-horse"}, 200)
+	request(t, desktop, "DELETE", server.URL+"/api/v1/auth/account", map[string]string{"confirmation": handoff()}, 204)
+	request(t, browser, "GET", server.URL+"/api/v1/bootstrap", nil, 401)
+}
+
+// An account can have 8 confirmation hand-offs waiting; the ninth is refused until they expire.
+func TestPasskeyConfirmationHandoffLimitOverHTTP(t *testing.T) {
+	app, server, store, _ := authenticatedApp(t)
+	service := auth.New(store, auth.Options{Registration: true, Passkeys: &auth.PasskeyConfig{RPID: "localhost", Origins: []string{"http://localhost:3000"}}})
+	defer service.Close()
+	app.options.Auth = service
+	desktop := cookieClient()
+	account := register(t, desktop, server.URL)
+	device := virtualwebauthn.NewAuthenticatorWithOptions(virtualwebauthn.AuthenticatorOptions{UserHandle: []byte(account.Account.ID)})
+	credential := virtualwebauthn.NewCredential(virtualwebauthn.KeyTypeEC2)
+	device.AddCredential(credential)
+	var options auth.PasskeyOptions
+	json.Unmarshal(request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/registration/options", map[string]string{"password": account.Password}, 200), &options)
+	creation, err := virtualwebauthn.ParseAttestationOptions(string(options.Options))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys", map[string]any{"ceremony": options.Ceremony, "name": "Laptop", "credential": json.RawMessage(virtualwebauthn.CreateAttestationResponse(testPasskeyRP, device, credential, *creation))}, 201)
+
+	for i := 0; i < 8; i++ {
+		request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", nil, 201)
+	}
+	if !strings.Contains(string(request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", nil, 409)), "Too many passkey confirmations") {
+		t.Fatal("the ninth hand-off wasn't refused for the limit")
+	}
+}

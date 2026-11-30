@@ -26,7 +26,7 @@ func (p Items[T]) MarshalJSON() ([]byte, error) {
 // AccountDeletion confirms deleting the signed-in account.
 type AccountDeletion struct {
 	Password     string `json:"password,omitempty" maxLength:"256" writeOnly:"true" doc:"The current password. Needed unless confirmation is given."`
-	Confirmation string `json:"confirmation,omitempty" maxLength:"64" writeOnly:"true" doc:"A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, in place of the password."`
+	Confirmation string `json:"confirmation,omitempty" maxLength:"64" writeOnly:"true" doc:"A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser, in place of the password."`
 }
 type AccountSession struct {
 	Account *storage.Account `json:"account"`
