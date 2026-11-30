@@ -92,11 +92,12 @@ type PasskeyRename struct {
 // password, or a confirmation with a passkey it already has.
 type PasskeyProof struct {
 	Password     string `json:"password,omitempty" maxLength:"256" writeOnly:"true" doc:"The account's current password."`
-	Confirmation string `json:"confirmation,omitempty" maxLength:"64" writeOnly:"true" doc:"A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser, in place of the password."`
+	Confirmation string `json:"confirmation,omitempty" maxLength:"64" writeOnly:"true" doc:"A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, in place of the password."`
 }
 
 // PasskeyConfirmation proves that the account's owner just used one of its passkeys. It
-// stands in for the current password once, on the session that made it.
+// stands in for the current password once, on the session that made it. One collected from a
+// desktop hand-off stands in only for the hand-off's action.
 type PasskeyConfirmation struct {
 	Confirmation string    `json:"confirmation"`
 	ExpiresAt    time.Time `json:"expiresAt"`
@@ -119,7 +120,10 @@ type ceremony struct {
 
 type confirmation struct {
 	owner, session string
-	expires        time.Time
+	// action is empty for a confirmation made with a passkey on this session. One collected
+	// from a desktop hand-off holds the hand-off's action, and works only for it.
+	action  string
+	expires time.Time
 }
 
 func (c ceremony) expiry() time.Time     { return c.expires }
@@ -437,10 +441,11 @@ func (s *Service) Passkeys(p Principal) (PasskeyList, error) {
 }
 
 // prove checks what a signed-in account offers in place of its current password: a passkey
-// confirmation when one is given, otherwise the password itself.
-func (s *Service) prove(p Principal, password, confirmation string) error {
+// confirmation when one is given, otherwise the password itself. action is the desktop
+// hand-off action the operation is, or empty for any other operation.
+func (s *Service) prove(p Principal, password, confirmation, action string) error {
 	if confirmation != "" {
-		return s.useConfirmation(p, confirmation)
+		return s.useConfirmation(p, confirmation, action)
 	}
 	if password == "" {
 		return InvalidError{"Enter your current password, or confirm with a passkey."}
@@ -470,7 +475,7 @@ func (s *Service) PasskeyRegistrationOptions(p Principal, proof PasskeyProof) (P
 	if len(user.credentials) >= MaxPasskeys {
 		return PasskeyOptions{}, ErrPasskeyLimit
 	}
-	if err := s.prove(p, proof.Password, proof.Confirmation); err != nil {
+	if err := s.prove(p, proof.Password, proof.Confirmation, ""); err != nil {
 		return PasskeyOptions{}, err
 	}
 	creation, data, err := s.webauthn.BeginRegistration(user,
@@ -646,13 +651,19 @@ func (s *Service) ConfirmPasskey(p Principal, in PasskeyAssertion) (PasskeyConfi
 	return PasskeyConfirmation{Confirmation: token, ExpiresAt: expires.UTC()}, nil
 }
 
-// useConfirmation spends a passkey confirmation made on the same session.
-func (s *Service) useConfirmation(p Principal, token string) error {
+// useConfirmation spends a passkey confirmation made on the same session for action, which is
+// empty where no desktop hand-off action applies. A confirmation collected from a hand-off is
+// refused, and spent, everywhere but its own action.
+func (s *Service) useConfirmation(p Principal, token, action string) error {
 	s.pendingMu.Lock()
 	c, ok := takePending(s.confirmations, token)
 	s.pendingMu.Unlock()
 	if !ok || c.owner != p.Account.ID || c.session != p.Session.ID {
 		return ErrConfirmation
+	}
+	if c.action != "" && c.action != action {
+		slog.Warn("Passkey confirmation used for another action", "account", p.Account.ID, "action", c.action, "used", action)
+		return ErrConfirmationAction
 	}
 	return nil
 }

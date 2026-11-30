@@ -45,7 +45,7 @@ type SignupCredentials struct {
 }
 type PasswordChange struct {
 	Current      string `json:"current,omitempty" maxLength:"256" writeOnly:"true" doc:"The current password. Needed unless confirmation is given."`
-	Confirmation string `json:"confirmation,omitempty" maxLength:"64" writeOnly:"true" doc:"A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser, in place of the current password."`
+	Confirmation string `json:"confirmation,omitempty" maxLength:"64" writeOnly:"true" doc:"A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser for the password action, in place of the current password."`
 	Password     string `json:"password" minLength:"1" maxLength:"256" writeOnly:"true"`
 }
 type UsernameCheck struct {
@@ -478,7 +478,7 @@ func (s *Service) ChangePassword(ctx context.Context, p Principal, in PasswordCh
 	if !s.store.SessionActive(p.Account.ID, p.Session.ID) {
 		return ErrSession
 	}
-	if err := s.prove(p, in.Current, in.Confirmation); err != nil {
+	if err := s.prove(p, in.Current, in.Confirmation, ConfirmActionPassword); err != nil {
 		return err
 	}
 	if reason := PasswordProblem(in.Password); reason != "" {
@@ -673,7 +673,7 @@ func (s *Service) DeleteOwn(p Principal, password, confirmation string) error {
 	if !s.SessionActive(p) {
 		return ErrSession
 	}
-	if err := s.prove(p, password, confirmation); err != nil {
+	if err := s.prove(p, password, confirmation, ConfirmActionDeleteAccount); err != nil {
 		return err
 	}
 	if err := s.Delete(p.Account.ID); err != nil {
