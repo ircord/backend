@@ -41,10 +41,11 @@ func authError(err error) error {
 		return huma.Error429TooManyRequests(capitalize(err.Error()))
 	case errors.Is(err, auth.ErrRegistration), errors.Is(err, auth.ErrRegistrationKey), errors.Is(err, auth.ErrWrongPassword), errors.Is(err, auth.ErrConfirmation):
 		return huma.Error403Forbidden(capitalize(err.Error()))
-	case errors.Is(err, auth.ErrDeviceGone), errors.Is(err, auth.ErrPasskeyGone), errors.Is(err, auth.ErrPasskeysOff):
+	case errors.Is(err, auth.ErrDeviceGone), errors.Is(err, auth.ErrPasskeyGone), errors.Is(err, auth.ErrPasskeysOff), errors.Is(err, auth.ErrConfirmHandoffGone):
 		return huma.Error404NotFound(capitalize(err.Error()))
 	case errors.Is(err, auth.ErrUsernameTaken), errors.Is(err, auth.ErrNoUpstreamAccount), errors.Is(err, auth.ErrUpstreamRefused),
-		errors.Is(err, auth.ErrCeremonyExpired), errors.Is(err, auth.ErrPasskeyLimit), errors.Is(err, auth.ErrPasskeyExists), errors.Is(err, auth.ErrNoPasskeys), errors.Is(err, auth.ErrSignInPaused):
+		errors.Is(err, auth.ErrCeremonyExpired), errors.Is(err, auth.ErrPasskeyLimit), errors.Is(err, auth.ErrPasskeyExists), errors.Is(err, auth.ErrNoPasskeys), errors.Is(err, auth.ErrSignInPaused),
+		errors.Is(err, auth.ErrConfirmHandoffPending), errors.Is(err, auth.ErrConfirmHandoffLimit):
 		return huma.Error409Conflict(capitalize(err.Error()))
 	case errors.Is(err, auth.ErrPasskeyRejected):
 		return huma.Error422UnprocessableEntity(capitalize(err.Error()))
