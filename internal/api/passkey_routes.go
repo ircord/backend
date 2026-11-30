@@ -86,7 +86,7 @@ func (s *Server) registerPasskeys() {
 			return authResult(s.options.Auth.StartConfirmHandoff(principal(ctx)))
 		})
 	huma.Register(s.API, huma.Operation{OperationID: "complete-passkey-confirmation-handoff", Method: "POST", Path: "/api/v1/auth/passkeys/confirmation-handoffs/{id}/complete", DefaultStatus: 204, MaxBodyBytes: 4096, Summary: "Confirm with a passkey for a desktop app",
-		Description: "Spends a passkey confirmation made on this session to complete a desktop app's hand-off for the same account. A hand-off is completed once. 403 means the confirmation expired or belongs to another session, and the hand-off stays; 404 means the hand-off expired, was already completed, belongs to another account, or passkeys are turned off."},
+		Description: "Spends a passkey confirmation made on this session to complete a desktop app's hand-off for the same account. A hand-off is completed once. 403 means the confirmation expired or belongs to another session, and the hand-off stays; 404 means the hand-off expired, was already completed, belongs to another account or was started on this session, or passkeys are turned off."},
 		// The ID is declared inline: huma doesn't read path parameters from an embedded
 		// struct next to a body.
 		func(ctx context.Context, in *struct {

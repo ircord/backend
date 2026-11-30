@@ -4,7 +4,7 @@
 
 ### New
 
-- Once your desktop app supports it, you can change your password or delete your account from the desktop app by confirming with a passkey in a browser page signed in to the same account, instead of entering your current password.
+- Once your desktop app supports it, you can change your password or delete your account from the desktop app with a passkey. You confirm with the passkey in a browser page signed in to the same account, instead of entering your current password.
 
 ## v0.13.0 — 2026-11-30
 

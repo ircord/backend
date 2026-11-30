@@ -92,7 +92,7 @@ type PasskeyRename struct {
 // password, or a confirmation with a passkey it already has.
 type PasskeyProof struct {
 	Password     string `json:"password,omitempty" maxLength:"256" writeOnly:"true" doc:"The account's current password."`
-	Confirmation string `json:"confirmation,omitempty" maxLength:"64" writeOnly:"true" doc:"A confirmation from POST /api/v1/auth/passkeys/confirmation, in place of the password."`
+	Confirmation string `json:"confirmation,omitempty" maxLength:"64" writeOnly:"true" doc:"A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser, in place of the password."`
 }
 
 // PasskeyConfirmation proves that the account's owner just used one of its passkeys. It

@@ -168,3 +168,30 @@ func TestPasskeyConfirmationHandoffOverHTTP(t *testing.T) {
 	request(t, desktop, "DELETE", server.URL+"/api/v1/auth/account", map[string]string{"confirmation": handoff()}, 204)
 	request(t, browser, "GET", server.URL+"/api/v1/bootstrap", nil, 401)
 }
+
+// An account can have 8 confirmation hand-offs waiting; the ninth is refused until they expire.
+func TestPasskeyConfirmationHandoffLimitOverHTTP(t *testing.T) {
+	app, server, store, _ := authenticatedApp(t)
+	service := auth.New(store, auth.Options{Registration: true, Passkeys: &auth.PasskeyConfig{RPID: "localhost", Origins: []string{"http://localhost:3000"}}})
+	defer service.Close()
+	app.options.Auth = service
+	desktop := cookieClient()
+	account := register(t, desktop, server.URL)
+	device := virtualwebauthn.NewAuthenticatorWithOptions(virtualwebauthn.AuthenticatorOptions{UserHandle: []byte(account.Account.ID)})
+	credential := virtualwebauthn.NewCredential(virtualwebauthn.KeyTypeEC2)
+	device.AddCredential(credential)
+	var options auth.PasskeyOptions
+	json.Unmarshal(request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/registration/options", map[string]string{"password": account.Password}, 200), &options)
+	creation, err := virtualwebauthn.ParseAttestationOptions(string(options.Options))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys", map[string]any{"ceremony": options.Ceremony, "name": "Laptop", "credential": json.RawMessage(virtualwebauthn.CreateAttestationResponse(testPasskeyRP, device, credential, *creation))}, 201)
+
+	for i := 0; i < 8; i++ {
+		request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", nil, 201)
+	}
+	if !strings.Contains(string(request(t, desktop, "POST", server.URL+"/api/v1/auth/passkeys/confirmation-handoffs", nil, 409)), "Too many passkey confirmations") {
+		t.Fatal("the ninth hand-off wasn't refused for the limit")
+	}
+}

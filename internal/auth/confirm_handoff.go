@@ -83,7 +83,8 @@ func (s *Service) StartConfirmHandoff(p Principal) (ConfirmHandoff, error) {
 }
 
 // CompleteConfirmHandoff completes one of the account's hand-offs from the browser by
-// spending a confirmation made on the browser's session. A hand-off is completed once. A
+// spending a confirmation made on the browser's session, which must not be the session that
+// started the hand-off. A hand-off is completed once. A
 // refused confirmation leaves the hand-off, and a missing hand-off leaves the confirmation.
 func (s *Service) CompleteConfirmHandoff(p Principal, id string, in ConfirmHandoffCompletion) error {
 	if s.webauthn == nil {
@@ -95,7 +96,9 @@ func (s *Service) CompleteConfirmHandoff(p Principal, id string, in ConfirmHando
 	s.pendingMu.Lock()
 	defer s.pendingMu.Unlock()
 	h, ok := s.confirmHandoffs[id]
-	if !ok || h.owner != p.Account.ID || h.confirmed || time.Now().After(h.expires) {
+	// The session that started the hand-off can't complete it: that would let one
+	// confirmation be renewed as another for as long as the session lives.
+	if !ok || h.owner != p.Account.ID || h.session == p.Session.ID || h.confirmed || time.Now().After(h.expires) {
 		return ErrConfirmHandoffGone
 	}
 	c, ok := takePending(s.confirmations, in.Confirmation)

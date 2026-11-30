@@ -53,6 +53,19 @@ func TestConfirmHandoffGivesTheAppAConfirmationOfItsOwn(t *testing.T) {
 		t.Fatalf("a made-up confirmation completed the hand-off: %v", err)
 	}
 
+	// The app's own session can't complete it, so it can't renew a confirmation it already
+	// has. Its confirmation stays usable, and the hand-off stays uncompleted.
+	ownConfirmed := confirmWith(t, s, app, key)
+	if err := s.CompleteConfirmHandoff(app, h.ID, ConfirmHandoffCompletion{Confirmation: ownConfirmed}); !errors.Is(err, ErrConfirmHandoffGone) {
+		t.Fatalf("the app's session completed its own hand-off: %v", err)
+	}
+	if _, err := s.CollectConfirmHandoff(app, h.ID); !errors.Is(err, ErrConfirmHandoffPending) {
+		t.Fatalf("a refused completion completed the hand-off: %v", err)
+	}
+	if err := s.prove(app, "", ownConfirmed); err != nil {
+		t.Fatalf("a refused completion spent the app's confirmation: %v", err)
+	}
+
 	// The browser completes it with its own confirmation, once.
 	browserConfirmed := confirmWith(t, s, browser, key)
 	if err := s.CompleteConfirmHandoff(browser, h.ID, ConfirmHandoffCompletion{Confirmation: browserConfirmed}); err != nil {
@@ -87,6 +100,13 @@ func TestConfirmHandoffGivesTheAppAConfirmationOfItsOwn(t *testing.T) {
 	// The collected confirmation belongs to the app's session and is used once.
 	if err := s.ChangePassword(context.Background(), otherApp, PasswordChange{Confirmation: collected.Confirmation, Password: "battery-staple"}); !errors.Is(err, ErrConfirmation) {
 		t.Fatalf("another session used the collected confirmation: %v", err)
+	}
+	// It stands in for the password wherever a confirmation made in the browser does.
+	if _, err := s.PasskeyRegistrationOptions(app, PasskeyProof{Confirmation: collectedConfirmation(t, s, app, browser, key).Confirmation}); err != nil {
+		t.Fatalf("the collected confirmation couldn't start adding a passkey: %v", err)
+	}
+	if _, err := s.StartHandoff(app, HandoffStart{Challenge: challengeFor("app-secret-app-secret-app-secret-app-secret-0"), Confirmation: collectedConfirmation(t, s, app, browser, key).Confirmation}); err != nil {
+		t.Fatalf("the collected confirmation couldn't issue a desktop sign-in code: %v", err)
 	}
 	collected = collectedConfirmation(t, s, app, browser, key)
 	if err := s.ChangePassword(context.Background(), app, PasswordChange{Confirmation: collected.Confirmation, Password: "battery-staple"}); err != nil {

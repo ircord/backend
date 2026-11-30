@@ -5993,7 +5993,7 @@
             "type": "string"
           },
           "confirmation": {
-            "description": "A confirmation from POST /api/v1/auth/passkeys/confirmation, in place of the password.",
+            "description": "A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser, in place of the password.",
             "maxLength": 64,
             "type": "string",
             "writeOnly": true
@@ -9913,7 +9913,7 @@
             "type": "string"
           },
           "confirmation": {
-            "description": "A confirmation from POST /api/v1/auth/passkeys/confirmation, in place of the password.",
+            "description": "A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser, in place of the password.",
             "maxLength": 64,
             "type": "string",
             "writeOnly": true
@@ -22220,7 +22220,7 @@
     },
     "/api/v1/auth/passkeys/confirmation-handoffs/{id}/complete": {
       "post": {
-        "description": "Spends a passkey confirmation made on this session to complete a desktop app's hand-off for the same account. A hand-off is completed once. 403 means the confirmation expired or belongs to another session, and the hand-off stays; 404 means the hand-off expired, was already completed, belongs to another account, or passkeys are turned off.",
+        "description": "Spends a passkey confirmation made on this session to complete a desktop app's hand-off for the same account. A hand-off is completed once. 403 means the confirmation expired or belongs to another session, and the hand-off stays; 404 means the hand-off expired, was already completed, belongs to another account or was started on this session, or passkeys are turned off.",
         "operationId": "complete-passkey-confirmation-handoff",
         "parameters": [
           {
