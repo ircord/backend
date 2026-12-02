@@ -91,6 +91,9 @@ type Options struct {
 	// PasswordChanged updates its saved login. Both are optional.
 	Provision       func(owner, username, password string) error
 	PasswordChanged func(owner, password string) error
+	// ProvisionBot is Provision for a bot account that another account added: it doesn't
+	// join the default channels. It is optional.
+	ProvisionBot func(owner, username, password string) error
 	// OnboardingNetworkID is the configured default network. Only newly registered
 	// associated-server accounts with provisioning receive pending profile setup.
 	OnboardingNetworkID string
@@ -103,6 +106,8 @@ type Options struct {
 	// whenever a sign-in starts a session. Both are optional and called without the lock.
 	SignedOut func(owner string) error
 	SignedIn  func(owner string) error
+	// BotOrphaned is told when a bot lost its owner because the owner's account was deleted.
+	BotOrphaned func(bot string)
 	// Passkeys, when set, lets accounts add passkeys and sign in with them.
 	Passkeys *PasskeyConfig
 }
@@ -411,6 +416,11 @@ func (s *Service) signedOut(owner string) {
 			return
 		}
 	}
+	// A managed bot's connection stays on, so its profile and bot mode stay on the IRC server
+	// while the bot's program reconnects.
+	if managed, err := s.store.IsManagedBot(owner); err == nil && managed {
+		return
+	}
 	if err = s.options.SignedOut(owner); err != nil {
 		slog.Error("Disconnecting networks after sign-out failed", "error", err)
 	}
@@ -653,6 +663,10 @@ func (s *Service) Delete(owner string) error {
 			return err
 		}
 	}
+	orphans, err := s.store.BotIDsOwnedBy(owner)
+	if err != nil {
+		return err
+	}
 	if s.options.BeforeDelete != nil {
 		if err = s.options.BeforeDelete(owner); err != nil {
 			return err
@@ -660,6 +674,19 @@ func (s *Service) Delete(owner string) error {
 	}
 	if err = s.store.DeleteAccount(owner, s.options.Accounts != nil && username != ""); err != nil {
 		return err
+	}
+	// A managed bot that goes with its account drops its in-memory flag too, whichever path
+	// removed it; for any other account this does nothing.
+	if s.options.BotOrphaned != nil {
+		s.options.BotOrphaned(owner)
+	}
+	// The bots of a deleted owner become normal accounts: their connection is no longer
+	// kept on, and goes off unless the bot is signed in somewhere.
+	for _, bot := range orphans {
+		if s.options.BotOrphaned != nil {
+			s.options.BotOrphaned(bot)
+		}
+		s.signedOut(bot)
 	}
 	if s.options.Accounts != nil && username != "" {
 		s.unregister(context.Background(), username)
@@ -693,6 +720,11 @@ func (s *Service) DeleteOwn(p Principal, password, confirmation string) error {
 // account that can't be deleted is logged and retried at the next cleanup; it never stops
 // the others.
 func (s *Service) PruneExpired() error {
+	// A bot that someone manages never expires with its own inactivity. A failure stops the
+	// prune, so a bot is never deleted because the refresh failed.
+	if err := s.store.TouchManagedBots(); err != nil {
+		return err
+	}
 	owners, err := s.store.ExpiredAccounts(time.Now().Add(-storage.AccountRetention))
 	if err != nil {
 		return err

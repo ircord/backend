@@ -78,10 +78,11 @@ func (s *Store) RevokeOwner(accountID string, fromEnvironment bool) error {
 // environment-sourced ownership from names no longer configured. A name is pinned to the
 // account that held it, already existing, when the name was first configured; an account
 // created later under a configured name is never granted. It returns the configured names that
-// don't resolve.
-func (s *Store) ApplyConfiguredOwners(usernames []string) ([]string, error) {
+// don't resolve, and the configured names of managed bots: a bot is never a server owner, so
+// those are skipped.
+func (s *Store) ApplyConfiguredOwners(usernames []string) (unresolved, bots []string, err error) {
 	now := time.Now().UnixNano()
-	unresolved := []string{}
+	unresolved, bots = []string{}, []string{}
 	keep := map[string]bool{}
 	for _, name := range usernames {
 		name = strings.TrimSpace(name)
@@ -89,37 +90,47 @@ func (s *Store) ApplyConfiguredOwners(usernames []string) ([]string, error) {
 			continue
 		}
 		if _, err := s.DB.Exec("INSERT INTO owner_bootstrap(username,first_seen_ns) VALUES(?,?) ON CONFLICT(username) DO NOTHING", name, now); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if _, err := s.DB.Exec(`UPDATE owner_bootstrap SET account_id=(
 			SELECT a.id FROM accounts a WHERE a.username=owner_bootstrap.username COLLATE NOCASE AND a.deleted=0 AND a.created_ns<owner_bootstrap.first_seen_ns)
 			WHERE username=? AND account_id IS NULL`, name); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		var id sql.NullString
 		if err := s.DB.QueryRow("SELECT b.account_id FROM owner_bootstrap b JOIN accounts a ON a.id=b.account_id AND a.deleted=0 WHERE b.username=?", name).Scan(&id); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
+			return nil, nil, err
 		}
 		if !id.Valid {
 			unresolved = append(unresolved, name)
 			continue
 		}
+		// A managed bot is never a server owner: its owner could otherwise set its password and
+		// act as a server owner through it. An owner it had from the environment is removed below.
+		managed, err := s.IsManagedBot(id.String)
+		if err != nil {
+			return nil, nil, err
+		}
+		if managed {
+			bots = append(bots, name)
+			continue
+		}
 		keep[id.String] = true
 		// An owner granted another way becomes environment-managed while configured.
 		if _, err := s.DB.Exec("INSERT INTO server_owners(account_id,source,granted_by,granted_ns) VALUES(?,?,'',?) ON CONFLICT(account_id) DO UPDATE SET source=excluded.source", id.String, OwnerFromEnvironment, now); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	rows, err := s.DB.Query("SELECT account_id FROM server_owners WHERE source=?", OwnerFromEnvironment)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	stale := []string{}
 	for rows.Next() {
 		var id string
 		if err = rows.Scan(&id); err != nil {
 			rows.Close()
-			return nil, err
+			return nil, nil, err
 		}
 		if !keep[id] {
 			stale = append(stale, id)
@@ -128,10 +139,10 @@ func (s *Store) ApplyConfiguredOwners(usernames []string) ([]string, error) {
 	rows.Close()
 	for _, id := range stale {
 		if err = s.RevokeOwner(id, true); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return unresolved, nil
+	return unresolved, bots, nil
 }
 
 // AdminUser is one IRCord account as the Administration panel lists it. It holds no

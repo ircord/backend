@@ -118,6 +118,12 @@ func (s *Server) registerAdministration() {
 		if err != nil {
 			return nil, huma.Error503ServiceUnavailable("account storage is unavailable")
 		}
+		if managed, err := s.options.Store.IsManagedBot(target.ID); err != nil {
+			return nil, huma.Error503ServiceUnavailable("account storage is unavailable")
+		} else if managed {
+			s.audit(actor, "owner-grant", target.Username, in.Body.Reason, "refused: bot")
+			return nil, huma.Error409Conflict("A bot can’t be a server owner. Remove its owner first.")
+		}
 		if err = s.options.Store.GrantOwner(target.ID, storage.OwnerFromOwner, actor.Account.Username); err != nil {
 			s.audit(actor, "owner-grant", target.Username, in.Body.Reason, "failed")
 			return nil, huma.Error503ServiceUnavailable("account storage is unavailable")

@@ -22,7 +22,11 @@ func (s *Server) registerPeople() {
 		ID   string `path:"id" maxLength:"100"`
 		Nick string `query:"nick" required:"true" minLength:"1" maxLength:"64"`
 	}) (*Output[model.WhoisDetails], error) {
-		return result(s.Manager.Whois(ctx, owner(ctx), in.ID, in.Nick))
+		details, err := s.Manager.Whois(ctx, owner(ctx), in.ID, in.Nick)
+		if err == nil {
+			details.ManagedBy = s.managedBy(ctx, owner(ctx), in.ID, details.Account)
+		}
+		return result(details, err)
 	})
 	huma.Register(s.API, huma.Operation{OperationID: "ctcp", Method: http.MethodPost, Path: "/api/v1/networks/{id}/ctcp", Summary: "Ask someone's client with CTCP", Description: "Sends one CTCP VERSION, TIME or PING to a nickname and waits up to 10 seconds for the reply. The other person's client may show the request. No reply in time returns answered false."}, func(ctx context.Context, in *struct {
 		ID   string `path:"id" maxLength:"100"`

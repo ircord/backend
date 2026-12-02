@@ -37,6 +37,9 @@ func (m *Manager) Delays(owner string) activity.Delays {
 
 // AutoAwayDelay is how long without an active client the account is marked away; 0 never.
 func (m *Manager) AutoAwayDelay(owner string) time.Duration {
+	if m.managedBot(owner) {
+		return 0
+	}
 	w := m.space(owner)
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -97,6 +100,10 @@ func (m *Manager) Eligible(owner string, item activity.Item) bool {
 // a network that is already away is left alone (each network on its own), and only an away
 // IRCord set automatically is cleared.
 func (m *Manager) SetAutoAway(owner string, away bool) {
+	// A managed bot has no IRCord client, so it is never away for lack of one.
+	if away && m.managedBot(owner) {
+		away = false
+	}
 	w := m.space(owner)
 	w.mu.Lock()
 	defer w.mu.Unlock()

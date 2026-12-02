@@ -2,6 +2,7 @@ package irc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -196,5 +197,60 @@ func TestErgoServerOwnerMarksABot(t *testing.T) {
 	eventually(t, func() bool { return len(page(m, "late", findConversation(t, m, "late", home.ID, room).ID)) >= 3 })
 	if got := roleIn(t, m, "late", home.ID, room, "robo"); got != "member" {
 		t.Fatalf("after an untagged message: %q", got)
+	}
+}
+
+// A bot that another account manages keeps its profile and bot mode on the server through its
+// own connection, and is never marked away for having no IRCord client.
+func TestOwnerEditsReachTheBotOnErgo(t *testing.T) {
+	if os.Getenv("IRCORD_MODERATION_INTEGRATION") != "1" {
+		t.Skip("set IRCORD_MODERATION_INTEGRATION=1 for an isolated Ergo with a moderation operator")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	// The bot mark comes from the bot's own connection: the fixture has no samode capability.
+	f := botErgo(t, ctx, "history", "nofakelag")
+	m, home, room, conversations, roboID := f.m, f.home, f.room, f.conversations, f.roboID
+	_, events, _, unsubscribe := m.Subscribe("owner", 0)
+	defer unsubscribe()
+
+	m.SetManagedBot("robo", true)
+	// The owner learns the mark from the bot's next message, without anyone calling SetBot.
+	if err := m.Send("robo", SendInput{ClientID: "beep", ConversationID: conversations["robo"].ID, Text: "beep"}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool { return roleIn(t, m, "owner", home.ID, room, "robo") == "bot" })
+
+	// A profile change on the bot's connection reaches the other account as a member update.
+	name := "Robo the Bot"
+	if _, err := m.ApplyProfilePatch("robo", home.ID, ProfilePatch{DisplayName: &name}, nil); err != nil {
+		t.Fatal(err)
+	}
+	seen := false
+	deadline := time.After(15 * time.Second)
+	for !seen {
+		select {
+		case event := <-events:
+			if event.Type != "member.updated" {
+				continue
+			}
+			var member Member
+			if json.Unmarshal(event.Data, &member) == nil && member.ID == roboID && member.DisplayName == name {
+				seen = true
+			}
+		case <-deadline:
+			t.Fatal("the owner's workspace never received the new name")
+		}
+	}
+
+	// Without an IRCord client the bot stays present.
+	m.SetAutoAway("robo", true)
+	time.Sleep(500 * time.Millisecond)
+	details, err := m.Whois(ctx, "owner", home.ID, "robo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !details.Found || details.Away != "" {
+		t.Fatalf("a managed bot is away: %+v", details)
 	}
 }

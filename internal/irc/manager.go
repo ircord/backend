@@ -85,6 +85,9 @@ type Manager struct {
 	sharedMu     sync.Mutex
 	shared       map[string]ChannelSettings
 	sharedLoaded bool
+	// managedBots are the accounts that another account manages as bots; see SetManagedBot.
+	managedMu   sync.RWMutex
+	managedBots map[string]bool
 	// e2ee is the current encryption switch; see E2EEEnabled.
 	e2ee atomic.Bool
 	// net carries encrypted chats over IRC; see e2ee_chats.go.
