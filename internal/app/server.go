@@ -170,6 +170,14 @@ func Run(ctx context.Context) error {
 			cfg.Auth = &model.AuthInput{Method: "sasl-plain", Account: username, Password: &password}
 			return manager.ProvisionHome(owner, cfg)
 		}
+		// A bot that an owner added doesn't join the default channels.
+		authOptions.ProvisionBot = func(owner, username, password string) error {
+			cfg := home
+			cfg.AutoJoin = nil
+			cfg.Nick = username
+			cfg.Auth = &model.AuthInput{Method: "sasl-plain", Account: username, Password: &password}
+			return manager.ProvisionHome(owner, cfg)
+		}
 		authOptions.PasswordChanged = func(owner, password string) error {
 			var username string
 			if err := store.DB.QueryRow("SELECT username FROM accounts WHERE id=? AND deleted=0", owner).Scan(&username); err != nil {
@@ -207,7 +215,15 @@ func Run(ctx context.Context) error {
 		return nil
 	}
 	authOptions.SessionEnded = router.EndSession
-	authOptions.SignedOut = manager.SignOut
+	// A managed bot's connection stays on, so its profile and bot mode stay on the IRC server
+	// while the bot's program reconnects.
+	authOptions.SignedOut = func(owner string) error {
+		if managed, err := store.IsManagedBot(owner); err == nil && managed {
+			return nil
+		}
+		return manager.SignOut(owner)
+	}
+	authOptions.BotOrphaned = func(bot string) { manager.SetManagedBot(bot, false) }
 	authOptions.SignedIn = manager.SignIn
 	sessions := auth.New(store, authOptions)
 	// auth.New logs on its own when it refuses a passkey configuration.
@@ -229,6 +245,14 @@ func Run(ctx context.Context) error {
 	}
 	for _, name := range unresolved {
 		slog.Warn("IRCORD_OWNERS names an account that didn't exist when it was configured; grant it with the admin API instead", "username", name)
+	}
+	// Managed bots are known before their connections start.
+	managedBots, err := store.ManagedBotIDs()
+	if err != nil {
+		return err
+	}
+	for _, bot := range managedBots {
+		manager.SetManagedBot(bot, true)
 	}
 	if err = manager.Restore(); err != nil {
 		return err

@@ -101,7 +101,7 @@ func (s *Server) registerPasskeys() {
 			return authResult(s.options.Auth.CompleteConfirmHandoff(principal(ctx), in.ID, in.Body))
 		})
 	huma.Register(s.API, huma.Operation{OperationID: "collect-passkey-confirmation-handoff", Method: "POST", Path: "/api/v1/auth/passkeys/confirmation-handoffs/{id}/collect", Summary: "Collect a passkey confirmation from the browser",
-		Description: "On the session that started the hand-off, once the browser completed it, returns a confirmation that stands in for the current password once, within five minutes, on this session, only for the hand-off's action: POST /api/v1/auth/password for password, DELETE /api/v1/auth/account for delete-account. The hand-off is removed. 409 means the browser hasn't completed it yet; ask again. 404 means the hand-off expired, was already collected, belongs to another session, or passkeys are turned off."},
+		Description: "On the session that started the hand-off, once the browser completed it, returns a confirmation that stands in for the current password once, within five minutes, on this session, only for the hand-off's action: POST /api/v1/auth/password for password, DELETE /api/v1/auth/account for delete-account, POST /api/v1/bots/{botId}/password for bot-password, POST /api/v1/bots/{botId}/handover for bot-handover, DELETE /api/v1/bots/{botId} for bot-delete. The hand-off is removed. 409 means the browser hasn't completed it yet; ask again. 404 means the hand-off expired, was already collected, belongs to another session, or passkeys are turned off."},
 		func(ctx context.Context, in *passkeyIDInput) (*Output[auth.PasskeyConfirmation], error) {
 			return authResult(s.options.Auth.CollectConfirmHandoff(principal(ctx), in.ID))
 		})

@@ -22,6 +22,10 @@ type credentialOperation struct {
 	OnboardingNetworkID string `json:",omitempty"`
 	// Reset marks an operator reset, so finishing it later is audited too.
 	Reset bool `json:",omitempty"`
+	// ResetBy is the bot owner who asked for a reset; empty for an operator reset.
+	ResetBy string `json:",omitempty"`
+	// Bot marks the sign-up of a bot account an owner added: no default channels, no profile setup.
+	Bot bool `json:",omitempty"`
 	// Keep the automatic retry budget across restarts. Foreground requests can
 	// still finish the intent without restarting automatic recovery.
 	RecoveryAttempts int `json:",omitempty"`
@@ -65,7 +69,7 @@ func (s *Service) finishOperation(ctx context.Context, op *credentialOperation) 
 	case "signup":
 		if s.options.Accounts != nil {
 			err := s.options.Accounts.Register(ctx, op.Username, op.Password)
-			if err == nil && op.OnboardingNetworkID == "" && s.options.Provision != nil && s.options.OnboardingNetworkID != "" {
+			if err == nil && op.OnboardingNetworkID == "" && !op.Bot && s.options.Provision != nil && s.options.OnboardingNetworkID != "" {
 				op.OnboardingNetworkID = s.options.OnboardingNetworkID
 				if err := s.saveOperation(op); err != nil {
 					return ErrUnavailable
@@ -106,8 +110,12 @@ func (s *Service) finishOperation(ctx context.Context, op *credentialOperation) 
 				return ErrUnavailable
 			}
 		}
-		if s.options.Provision != nil {
-			if err := s.options.Provision(op.Owner, op.Username, op.Password); err != nil {
+		provision := s.options.Provision
+		if op.Bot {
+			provision = s.options.ProvisionBot
+		}
+		if provision != nil {
+			if err := provision(op.Owner, op.Username, op.Password); err != nil {
 				return ErrUnavailable
 			}
 		}
@@ -173,9 +181,7 @@ func (s *Service) finishOperation(ctx context.Context, op *credentialOperation) 
 	if err := s.store.DeleteCredentialOperation(op.Username); err != nil {
 		return ErrUnavailable
 	}
-	if op.Reset {
-		s.audit(op.Username, ResetCompleted)
-	}
+	s.auditReset(op, ResetCompleted)
 	return nil
 }
 
@@ -184,9 +190,7 @@ func (s *Service) dropOperation(op *credentialOperation) error {
 	if err := s.store.DeleteCredentialOperation(op.Username); err != nil {
 		return err
 	}
-	if op.Reset {
-		s.audit(op.Username, ResetFailed)
-	}
+	s.auditReset(op, ResetFailed)
 	return nil
 }
 

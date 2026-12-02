@@ -40,6 +40,12 @@ func (s *Server) registerOwnerAdmin() {
 		if err != nil {
 			return nil, err
 		}
+		if managed, err := s.options.Store.IsManagedBot(user.ID); err != nil {
+			return nil, huma.Error503ServiceUnavailable("account storage is unavailable")
+		} else if managed {
+			_ = s.options.Store.RecordAdminEvent("owner-grant", user.Username, "refused: bot")
+			return nil, huma.Error409Conflict("A bot can’t be a server owner. Remove its owner first.")
+		}
 		if err = s.options.Store.GrantOwner(user.ID, storage.OwnerFromOperator, "operator"); err != nil {
 			_ = s.options.Store.RecordAdminEvent("owner-grant", user.Username, "failed")
 			return nil, huma.Error503ServiceUnavailable("account storage is unavailable")

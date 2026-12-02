@@ -704,6 +704,7 @@ func (c *connection) connectedAttempt(attemptCtx context.Context, client *girc.C
 		c.subscribeMetadata(client)
 	}
 	c.resumePresence()
+	c.markManagedBot()
 	c.recoverDirects()
 	// Ergo can restore an account's existing channel memberships before girc
 	// announces CONNECTED. Those JOINs arrived before our capability snapshot;

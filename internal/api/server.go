@@ -136,6 +136,7 @@ func New(manager *irc.Manager, options Options) *Server {
 	s.registerE2EEChats()
 	s.registerConnectionAPI(router)
 	s.registerFiles(router)
+	s.registerBots(router)
 	s.registerFileHost(router)
 	s.registerEmotes(router)
 	s.registerRemoteMedia(router)
@@ -175,6 +176,7 @@ func (s *Server) capabilities(accountID string) model.Capabilities {
 		Parties:    s.Manager.PartyCapability(accountID),
 		Moderation: s.Manager.ModerationCapability(accountID),
 		Encryption: s.Manager.EncryptionCapability(),
+		Bots:       s.botCapability(accountID),
 	}
 	if s.options.Files != nil {
 		p := s.options.Files.LocalProvider()

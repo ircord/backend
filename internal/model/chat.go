@@ -97,6 +97,13 @@ type Capabilities struct {
 	Moderation *ModerationCapability `json:"moderation,omitempty" doc:"Present when the signed-in account is a server owner who can delete other people's channel messages and mark bots on one network."`
 	Themes     *ThemeCapability      `json:"themes,omitempty" doc:"What personal themes may do on this instance. Absent from older backends, which allow everything."`
 	Encryption *EncryptionCapability `json:"encryption,omitempty" doc:"Present while end-to-end encryption, an experimental feature, is on for this server. Read again after a reconnect: server owners can turn it on or off at any time."`
+	Bots       *BotCapability        `json:"bots,omitempty" doc:"Present when the signed-in account can manage bot accounts on this server."`
+}
+
+// BotCapability tells a client what the signed-in account may do with bots.
+type BotCapability struct {
+	CanCreate bool `json:"canCreate" doc:"Whether adding a bot may create an account that doesn't exist yet."`
+	MaxBots   int  `json:"maxBots" doc:"How many bots one account can manage."`
 }
 
 // ThemeCapability carries the operator's choices for personal themes.

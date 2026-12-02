@@ -16,7 +16,8 @@ import (
 // The app names the action when it starts the hand-off. The page reads it from the server
 // before it asks for the passkey, so the words the person agrees to are the server's, not the
 // app's link's. The collected confirmation stands in for the current password only for that
-// action: changing the password, or deleting the account.
+// action: changing the password, deleting the account, or, for a bot the account manages,
+// setting its password, handing it over or deleting it.
 const (
 	confirmHandoffLifetime    = 5 * time.Minute
 	confirmHandoffsPerAccount = 8
@@ -26,6 +27,9 @@ const (
 const (
 	ConfirmActionPassword      = "password"
 	ConfirmActionDeleteAccount = "delete-account"
+	ConfirmActionBotPassword   = "bot-password"
+	ConfirmActionBotHandover   = "bot-handover"
+	ConfirmActionBotDelete     = "bot-delete"
 )
 
 var (
@@ -37,13 +41,13 @@ var (
 
 // ConfirmHandoffStart names what the desktop app will use the confirmation for.
 type ConfirmHandoffStart struct {
-	Action string `json:"action" enum:"password,delete-account" doc:"password: the confirmation can only change the password. delete-account: it can only delete the account. The browser page reads this action from the server and shows it before the passkey prompt."`
+	Action string `json:"action" enum:"password,delete-account,bot-password,bot-handover,bot-delete" doc:"password: the confirmation can only change the password. delete-account: it can only delete the account. bot-password: it can only set a new password for a bot you manage. bot-handover: it can only offer a bot you manage to another account. bot-delete: it can only delete a bot you manage. The browser page reads this action from the server and shows it before the passkey prompt."`
 }
 
 // ConfirmHandoffView is what the browser page reads about a hand-off before asking for the
 // passkey. It holds nothing that completes or collects the hand-off.
 type ConfirmHandoffView struct {
-	Action    string    `json:"action" enum:"password,delete-account" doc:"The action the app named when it started the hand-off. Show this, not the action in the app's link."`
+	Action    string    `json:"action" enum:"password,delete-account,bot-password,bot-handover,bot-delete" doc:"The action the app named when it started the hand-off. Show this, not the action in the app's link."`
 	ExpiresAt time.Time `json:"expiresAt" doc:"After this the hand-off can no longer be completed."`
 }
 
@@ -60,7 +64,7 @@ type ConfirmHandoffCompletion struct {
 
 // ConfirmHandoffCompleted tells the browser page what it confirmed.
 type ConfirmHandoffCompleted struct {
-	Action string `json:"action" enum:"password,delete-account" doc:"The action the app named when it started the hand-off. The app's confirmation works only for this action."`
+	Action string `json:"action" enum:"password,delete-account,bot-password,bot-handover,bot-delete" doc:"The action the app named when it started the hand-off. The app's confirmation works only for this action."`
 }
 
 type confirmHandoff struct {
@@ -74,8 +78,10 @@ func (h confirmHandoff) expiry() time.Time { return h.expires }
 // StartConfirmHandoff starts a confirmation hand-off on the desktop app's session for one
 // action. The account must have a passkey.
 func (s *Service) StartConfirmHandoff(p Principal, in ConfirmHandoffStart) (ConfirmHandoff, error) {
-	if in.Action != ConfirmActionPassword && in.Action != ConfirmActionDeleteAccount {
-		return ConfirmHandoff{}, InvalidError{"Choose what the passkey confirmation is for: password or delete-account."}
+	switch in.Action {
+	case ConfirmActionPassword, ConfirmActionDeleteAccount, ConfirmActionBotPassword, ConfirmActionBotHandover, ConfirmActionBotDelete:
+	default:
+		return ConfirmHandoff{}, InvalidError{"Choose what the passkey confirmation is for: password, delete-account, bot-password, bot-handover or bot-delete."}
 	}
 	if s.webauthn == nil {
 		return ConfirmHandoff{}, ErrPasskeysOff

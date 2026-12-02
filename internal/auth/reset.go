@@ -151,6 +151,22 @@ func (s *Service) revokeAll(owner string) (int, error) {
 	return revoked, nil
 }
 
+// auditReset records how a reset ended: an operator's in the operator log, a bot owner's in
+// the owner log under the owner's name. It never records credentials.
+func (s *Service) auditReset(op *credentialOperation, outcome string) {
+	if !op.Reset {
+		return
+	}
+	if op.ResetBy == "" {
+		s.audit(op.Username, outcome)
+		return
+	}
+	slog.Info("Bot password change", "actor", op.ResetBy, "target", op.Username, "outcome", outcome)
+	if err := s.store.RecordOwnerEvent(storage.OwnerEvent{Actor: op.ResetBy, Action: "bot-password", Target: op.Username, Outcome: outcome}); err != nil {
+		slog.Error("Recording a bot audit event failed", "action", "bot-password", "error", err)
+	}
+}
+
 // audit records an operator reset's target, time and outcome. It never records credentials.
 func (s *Service) audit(target, outcome string) {
 	slog.Info("Operator password reset", "target", target, "outcome", outcome)
