@@ -9,7 +9,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"ircord/backend/internal/admin"
 	"ircord/backend/internal/auth"
 	"ircord/backend/internal/irc"
 	"ircord/backend/internal/model"
@@ -405,6 +407,12 @@ func TestServerOwnerAssignsABotOwner(t *testing.T) {
 	request(t, cookieClient(), "POST", base+"/api/v1/auth/login", map[string]string{"username": robo.Username, "password": robo.Password}, 200)
 	assign(robo.Username, second.Username, "", 200)
 
+	// Assigning the owner it already has is recorded as such, not as a new assignment.
+	assign(robo.Username, second.Username, "", 200)
+	if rows := ownerRows(t, store); !hasRow(rows, fmt.Sprintf("%s|bot-assign|%s|owner: %s|already assigned", boss.Username, robo.Username, second.Username)) {
+		t.Fatal("the repeat isn't recorded as one", rows)
+	}
+
 	// A passkey counts as use too.
 	keyed := newPerson(t, server, store, false)
 	sessions, err := store.Sessions(keyed.Account.ID)
@@ -436,10 +444,38 @@ func TestServerOwnerAssignsABotOwner(t *testing.T) {
 			Bots *model.BotCapability `json:"bots"`
 		} `json:"capabilities"`
 	}
-	json.Unmarshal(request(t, third.client, "GET", noSignUp.URL+"/api/v1/bootstrap", nil, 200), &bootstrap)
-	if bootstrap.Capabilities.Bots == nil || bootstrap.Capabilities.Bots.CanCreate {
-		t.Fatal("the capability promises an account that can't be created", bootstrap.Capabilities.Bots)
+	canCreate := func(person botPerson, base string) bool {
+		t.Helper()
+		bootstrap.Capabilities.Bots = nil
+		json.Unmarshal(request(t, person.client, "GET", base+"/api/v1/bootstrap", nil, 200), &bootstrap)
+		if bootstrap.Capabilities.Bots == nil {
+			t.Fatal("an account that can manage bots isn't offered them")
+		}
+		return bootstrap.Capabilities.Bots.CanCreate
 	}
+	if canCreate(third, noSignUp.URL) {
+		t.Fatal("the capability promises an account that can't be created")
+	}
+
+	// A registration key gates a bot's new account like any sign-up, except for a server owner.
+	keyRequired := auth.New(store, auth.Options{Registration: true, RegistrationKey: "invite-key", RequireRegistrationKey: true})
+	defer keyRequired.Close()
+	needsKey := httptest.NewServer(New(app.Manager, Options{Store: store, Auth: keyRequired, Files: app.options.Files}).Handler)
+	defer needsKey.Close()
+	request(t, third.client, "POST", needsKey.URL+"/api/v1/bots", map[string]string{"username": "brandnewbot", "password": "brand-new-password"}, 403)
+	if canCreate(third, needsKey.URL) {
+		t.Fatal("a registration key doesn't gate the bot account")
+	}
+	if _, _, err := store.AccountByUsername("brandnewbot"); err == nil {
+		t.Fatal("an account was created without the registration key")
+	}
+	if err := store.GrantOwner(third.Account.ID, storage.OwnerFromOwner, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if !canCreate(third, needsKey.URL) || !canCreate(third, noSignUp.URL) {
+		t.Fatal("a server owner can't create a bot account")
+	}
+	request(t, third.client, "POST", noSignUp.URL+"/api/v1/bots", map[string]string{"username": "brandnewbot", "password": "brand-new-password"}, 200)
 }
 
 func TestBotUploadsBelongToTheBot(t *testing.T) {
@@ -501,5 +537,94 @@ func TestWhoisNamesTheBotsOwner(t *testing.T) {
 		if got != nil {
 			t.Fatalf("%s names an owner: %+v", name, got)
 		}
+	}
+}
+
+// The operator API refuses a managed bot as a server owner, like the panel does.
+func TestOperatorCannotMakeABotAServerOwner(t *testing.T) {
+	base, server, store, sessions := botApp(t)
+	token := strings.Repeat("ab", 32)
+	verifier, _ := admin.NewVerifier(token)
+	operator := httptest.NewServer(New(base.Manager, Options{Store: store, Auth: sessions, Files: base.options.Files, Admin: verifier}).Handler)
+	defer operator.Close()
+	alice := newPerson(t, server, store, false)
+	robo := newPerson(t, server, store, false)
+	plain := newPerson(t, server, store, false)
+	alice.link(t, server.URL, robo, 200)
+	grant := func(name string) int {
+		t.Helper()
+		req, _ := http.NewRequest("PUT", operator.URL+admin.Prefix+"/owners/"+name, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		response, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		return response.StatusCode
+	}
+	if code := grant(robo.Username); code != 409 {
+		t.Fatalf("a managed bot became a server owner: %d", code)
+	}
+	if owner, _ := store.IsOwner(robo.Account.ID); owner {
+		t.Fatal("a managed bot is a server owner")
+	}
+	events, err := store.AdminEvents(20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := false
+	for _, event := range events {
+		refused = refused || event.Action == "owner-grant" && event.Target == robo.Username && event.Outcome == "refused: bot"
+	}
+	if !refused {
+		t.Fatal("the refusal isn't in the operator log", events)
+	}
+	if code := grant(plain.Username); code != 200 {
+		t.Fatalf("an account that isn't a bot wasn't made an owner: %d", code)
+	}
+}
+
+// A managed bot is present without an IRCord client; a bot that is released or deleted is not.
+func TestManagedBotIsNeverAwayUntilReleased(t *testing.T) {
+	app, server, store, _ := botApp(t)
+	base := server.URL
+	alice := newPerson(t, server, store, false)
+	robo := newPerson(t, server, store, true)
+	gone := newPerson(t, server, store, true)
+	if app.Manager.AutoAwayDelay(robo.Account.ID) == 0 {
+		t.Fatal("an account that isn't a bot never goes away")
+	}
+	alice.link(t, base, robo, 200)
+	alice.link(t, base, gone, 200)
+	if app.Manager.AutoAwayDelay(robo.Account.ID) != 0 {
+		t.Fatal("a managed bot goes away")
+	}
+	request(t, alice.client, "DELETE", base+"/api/v1/bots/"+robo.Account.ID+"/owner", nil, 204)
+	if app.Manager.AutoAwayDelay(robo.Account.ID) == 0 {
+		t.Fatal("a released bot never goes away")
+	}
+	request(t, alice.client, "DELETE", base+"/api/v1/bots/"+gone.Account.ID, map[string]string{"password": alice.Password}, 204)
+}
+
+// Adding a bot brings its connection to the associated IRC server up, even when the account
+// had the network off before it became a bot.
+func TestLinkingABotConnectsItsHomeNetwork(t *testing.T) {
+	app, server, store, _ := botApp(t)
+	alice := newPerson(t, server, store, false)
+	robo := newPerson(t, server, store, true)
+	if network, err := app.Manager.Network(robo.Account.ID, "home"); err != nil || network.Status != "disconnected" {
+		t.Fatal("the saved network isn't off", network.Status, err)
+	}
+	alice.link(t, server.URL, robo, 200)
+	eventually := time.Now().Add(5 * time.Second)
+	for {
+		network, err := app.Manager.Network(robo.Account.ID, "home")
+		if err == nil && network.Status != "disconnected" {
+			return
+		}
+		if time.Now().After(eventually) {
+			t.Fatal("a managed bot's home network stayed off", network.Status, err)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

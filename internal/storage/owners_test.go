@@ -23,7 +23,7 @@ func TestConfiguredOwnersBindToAccountsThatAlreadyExisted(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(time.Millisecond)
-	unresolved, err := s.ApplyConfiguredOwners([]string{"Alice", "mallory"})
+	unresolved, _, err := s.ApplyConfiguredOwners([]string{"Alice", "mallory"})
 	if err != nil || len(unresolved) != 1 || unresolved[0] != "mallory" {
 		t.Fatal("unexpected resolution", unresolved, err)
 	}
@@ -35,7 +35,7 @@ func TestConfiguredOwnersBindToAccountsThatAlreadyExisted(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		if unresolved, err = s.ApplyConfiguredOwners([]string{"alice", "mallory"}); err != nil || len(unresolved) != 1 {
+		if unresolved, _, err = s.ApplyConfiguredOwners([]string{"alice", "mallory"}); err != nil || len(unresolved) != 1 {
 			t.Fatal("late registration resolved", unresolved, err)
 		}
 	}
@@ -49,7 +49,7 @@ func TestConfiguredOwnersBindToAccountsThatAlreadyExisted(t *testing.T) {
 	if err = s.GrantOwner("bob-id", OwnerFromOwner, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.ApplyConfiguredOwners(nil); err != nil {
+	if _, _, err = s.ApplyConfiguredOwners(nil); err != nil {
 		t.Fatal(err)
 	}
 	if owner, _ := s.IsOwner("alice-id"); owner {
@@ -68,7 +68,7 @@ func TestOwnerRevocationRules(t *testing.T) {
 		}
 	}
 	time.Sleep(time.Millisecond)
-	if _, err := s.ApplyConfiguredOwners([]string{"alice"}); err != nil {
+	if _, _, err := s.ApplyConfiguredOwners([]string{"alice"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RevokeOwner("alice-id", false); !errors.Is(err, ErrOwnerFromEnvironment) {
@@ -87,7 +87,7 @@ func TestOwnerRevocationRules(t *testing.T) {
 	if err := s.GrantOwner("carol-id", OwnerFromOwner, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ApplyConfiguredOwners(nil); err != nil {
+	if _, _, err := s.ApplyConfiguredOwners(nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RevokeOwner("carol-id", false); !errors.Is(err, ErrLastOwner) {

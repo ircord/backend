@@ -416,6 +416,11 @@ func (s *Service) signedOut(owner string) {
 			return
 		}
 	}
+	// A managed bot's connection stays on, so its profile and bot mode stay on the IRC server
+	// while the bot's program reconnects.
+	if managed, err := s.store.IsManagedBot(owner); err == nil && managed {
+		return
+	}
 	if err = s.options.SignedOut(owner); err != nil {
 		slog.Error("Disconnecting networks after sign-out failed", "error", err)
 	}
@@ -669,6 +674,11 @@ func (s *Service) Delete(owner string) error {
 	}
 	if err = s.store.DeleteAccount(owner, s.options.Accounts != nil && username != ""); err != nil {
 		return err
+	}
+	// A managed bot that goes with its account drops its in-memory flag too, whichever path
+	// removed it; for any other account this does nothing.
+	if s.options.BotOrphaned != nil {
+		s.options.BotOrphaned(owner)
 	}
 	// The bots of a deleted owner become normal accounts: their connection is no longer
 	// kept on, and goes off unless the bot is signed in somewhere.

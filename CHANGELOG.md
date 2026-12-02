@@ -4,10 +4,7 @@
 
 ### New
 
-- Once your app supports it, you can link a bot account to your own account and manage its profile, picture and password from Settings, without signing in as the bot.
-- A bot's profile card shows who manages it, with a link to that person's profile.
-- You can hand a bot over to another account.
-- Server owners can assign, change and remove a bot's owner in Administration.
+- Once your app supports it, you can link a bot account to your own account and manage its profile, picture and password from Settings, without signing in as the bot. You can hand a bot over to another account. A bot's profile card shows who manages it, with a link to that person's profile, and server owners can assign, change and remove a bot's owner in Administration.
 
 ## v0.14.0 — 2026-11-30
 

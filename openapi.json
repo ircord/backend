@@ -1014,7 +1014,7 @@
         "additionalProperties": false,
         "properties": {
           "canCreate": {
-            "description": "Whether adding a bot may create an account that doesn't exist yet.",
+            "description": "Whether adding a bot may create an account that doesn't exist yet: sign-up is on and needs no registration key, or the account is a server owner.",
             "type": "boolean"
           },
           "maxBots": {
@@ -1027,6 +1027,33 @@
           "canCreate",
           "maxBots"
         ],
+        "type": "object"
+      },
+      "BotDeletion": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/BotDeletion.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "confirmation": {
+            "description": "A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser for the bot-delete action, in place of your password.",
+            "maxLength": 64,
+            "type": "string",
+            "writeOnly": true
+          },
+          "password": {
+            "description": "Your own current password. Needed unless confirmation is given.",
+            "maxLength": 256,
+            "type": "string",
+            "writeOnly": true
+          }
+        },
         "type": "object"
       },
       "BotHandover": {
@@ -25911,7 +25938,7 @@
         ]
       },
       "post": {
-        "description": "Adds a bot to the bots you manage, after proving the bot's password. A bot that already has an owner can't be added: its owner hands it over. When no account has the username and registration is on, or you are a server owner, the account is created, on the associated IRC server too. 403 means the bot's password is wrong, or an account can't be created; it is never 401. 409 means the bot has an owner or the rules refuse the link. At most 10 tries every 15 minutes.",
+        "description": "Adds a bot to the bots you manage, after proving the bot's password. A bot that already has an owner can't be added: its owner hands it over. When no account has the username and registration is on and needs no registration key, or you are a server owner, the account is created, on the associated IRC server too. 403 means the bot's password is wrong, or an account can't be created. A wrong bot password is never a 401. 409 means the bot has an owner or the rules refuse the link. At most 10 tries every 15 minutes.",
         "operationId": "link-bot",
         "requestBody": {
           "content": {
@@ -26085,7 +26112,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AccountDeletion"
+                "$ref": "#/components/schemas/BotDeletion"
               }
             }
           },

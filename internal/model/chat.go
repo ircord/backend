@@ -102,7 +102,7 @@ type Capabilities struct {
 
 // BotCapability tells a client what the signed-in account may do with bots.
 type BotCapability struct {
-	CanCreate bool `json:"canCreate" doc:"Whether adding a bot may create an account that doesn't exist yet."`
+	CanCreate bool `json:"canCreate" doc:"Whether adding a bot may create an account that doesn't exist yet: sign-up is on and needs no registration key, or the account is a server owner."`
 	MaxBots   int  `json:"maxBots" doc:"How many bots one account can manage."`
 }
 

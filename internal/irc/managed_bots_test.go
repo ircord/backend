@@ -1,8 +1,11 @@
 package irc
 
 import (
+	"bufio"
+	"net"
 	"strings"
 	"testing"
+	"time"
 )
 
 // homeBotFixture is botFixture whose network is the home network.
@@ -73,6 +76,68 @@ func TestManagedBotMarksItselfOnTheHomeNetwork(t *testing.T) {
 	if got := queued(other); len(got) != 0 {
 		t.Fatal("a managed bot marked itself on a network that isn't the home network", got)
 	}
+}
+
+// A managed bot sets the bot mode on every connection it makes, so the mark comes back after
+// the connection drops.
+func TestManagedBotMarksItselfAgainAfterAReconnect(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	connections := make(chan net.Conn, 4)
+	modes := make(chan string, 8)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			connections <- conn
+			go func() {
+				defer conn.Close()
+				r := bufio.NewReader(conn)
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					switch {
+					case strings.HasPrefix(line, "CAP LS"):
+						_, _ = conn.Write([]byte(":stub CAP * LS :\r\n"))
+					case strings.HasPrefix(line, "USER "):
+						_, _ = conn.Write([]byte(":stub 001 alice :Welcome\r\n:stub 005 alice BOT=B :are supported by this server\r\n:stub 376 alice :End\r\n"))
+					case strings.HasPrefix(line, "MODE "):
+						modes <- strings.TrimSpace(line)
+					}
+				}
+			}()
+		}
+	}()
+	port := listener.Addr().(*net.TCPAddr).Port
+	m := New(Options{AllowPrivate: true, Home: lifecycleConfig(port), ReconnectMin: 20 * time.Millisecond})
+	defer m.Close()
+	m.SetManagedBot("alice", true)
+	if _, err = m.Connect("alice", lifecycleConfig(port)); err != nil {
+		t.Fatal(err)
+	}
+	expectMode := func(why string) {
+		t.Helper()
+		select {
+		case line := <-modes:
+			if line != "MODE alice +B" {
+				t.Fatalf("%s: %q", why, line)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the managed bot didn't set the bot mode " + why)
+		}
+	}
+	expectMode("on its first connection")
+	first := <-connections
+	_ = first.Close()
+	<-connections
+	expectMode("after it reconnected")
 }
 
 func TestSettingTheManagedFlagMarksAConnectedBot(t *testing.T) {

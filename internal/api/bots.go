@@ -45,6 +45,12 @@ type BotHandover struct {
 	Confirmation string `json:"confirmation,omitempty" maxLength:"64" writeOnly:"true" doc:"A passkey confirmation, or one a desktop app collected from a browser for the bot-handover action, in place of your password."`
 }
 
+// BotDeletion confirms deleting a bot the signed-in account manages.
+type BotDeletion struct {
+	Password     string `json:"password,omitempty" maxLength:"256" writeOnly:"true" doc:"Your own current password. Needed unless confirmation is given."`
+	Confirmation string `json:"confirmation,omitempty" maxLength:"64" writeOnly:"true" doc:"A passkey confirmation from POST /api/v1/auth/passkeys/confirmation, or one a desktop app collected from a browser for the bot-delete action, in place of your password."`
+}
+
 // BotOfferView is a bot that its owner offered to the signed-in account.
 type BotOfferView struct {
 	BotID     string        `json:"botId"`
@@ -191,9 +197,11 @@ func (s *Server) botCapability(accountID string) *model.BotCapability {
 }
 
 // mayCreateBots reports whether adding a bot may create an account that doesn't exist yet: when
-// sign-up is on, or the account is a server owner.
+// sign-up is on and needs no registration key, or the account is a server owner. A bot account
+// is a new account, so it follows the same gate as sign-up.
 func (s *Server) mayCreateBots(accountID string) bool {
-	if s.options.Auth.RegistrationEnabled() {
+	policy := s.options.Auth.RegistrationPolicy()
+	if policy.RegistrationEnabled && !policy.RegistrationKeyRequired {
 		return true
 	}
 	owner, err := s.options.Store.IsOwner(accountID)
@@ -226,7 +234,7 @@ func (s *Server) registerBots(router chi.Router) {
 		return result(Items[BotAccount]{out}, nil)
 	})
 	huma.Register(s.API, huma.Operation{OperationID: "link-bot", Method: http.MethodPost, Path: "/api/v1/bots", MaxBodyBytes: 4096, Summary: "Manage a bot account",
-		Description: "Adds a bot to the bots you manage, after proving the bot's password. A bot that already has an owner can't be added: its owner hands it over. When no account has the username and registration is on, or you are a server owner, the account is created, on the associated IRC server too. 403 means the bot's password is wrong, or an account can't be created; it is never 401. 409 means the bot has an owner or the rules refuse the link. At most 10 tries every 15 minutes."},
+		Description: "Adds a bot to the bots you manage, after proving the bot's password. A bot that already has an owner can't be added: its owner hands it over. When no account has the username and registration is on and needs no registration key, or you are a server owner, the account is created, on the associated IRC server too. 403 means the bot's password is wrong, or an account can't be created. A wrong bot password is never a 401. 409 means the bot has an owner or the rules refuse the link. At most 10 tries every 15 minutes."},
 		func(ctx context.Context, in *struct{ Body auth.BotLink }) (*Output[BotAccount], error) {
 			return s.linkBot(ctx, in.Body)
 		})
@@ -350,7 +358,7 @@ func (s *Server) registerBots(router chi.Router) {
 		Description: "Needs your own password, or a passkey confirmation in its place. Final: the bot's account is removed, on the associated IRC server too, and its name can never be registered again."},
 		func(ctx context.Context, in *struct {
 			BotID string `path:"botId" maxLength:"100"`
-			Body  AccountDeletion
+			Body  BotDeletion
 		}) (*struct{}, error) {
 			actor, bot, err := s.ownedBot(ctx, in.BotID)
 			if err != nil {
@@ -571,6 +579,15 @@ func (s *Server) keepBotOn(botID string) {
 	if err := s.Manager.SignIn(botID); err != nil {
 		slog.Warn("Connecting a managed bot failed", "bot", botID, "error", err)
 	}
+	// SignIn brings back only networks that a sign-out turned off. A home network the account
+	// disconnected itself, or that was skipped while the connection pool was full, needs this.
+	if home := s.Manager.HomeNetworkID(); home != "" {
+		if network, err := s.Manager.Network(botID, home); err == nil && network.Status == "disconnected" {
+			if err = s.Manager.Reconnect(botID, home); err != nil {
+				slog.Warn("Connecting a managed bot failed", "bot", botID, "error", err)
+			}
+		}
+	}
 }
 
 func (s *Server) offerBot(ctx context.Context, botID string, in BotHandover) (*Output[BotAccount], error) {
@@ -668,7 +685,12 @@ func (s *Server) assignBotOwner(ctx context.Context, in BotAssignment) (*Output[
 	if given := strings.TrimSpace(in.Reason); given != "" {
 		reason = append(reason, given)
 	}
-	s.audit(actor, botAssignAction, bot.Username, strings.Join(reason, "; "), "assigned")
+	outcome := "assigned"
+	if managed && former == "" {
+		// AssignBotOwner answers with no former owner when the owner didn't change.
+		outcome = "already assigned"
+	}
+	s.audit(actor, botAssignAction, bot.Username, strings.Join(reason, "; "), outcome)
 	assigned, err := store.Bot(ctx, bot.ID)
 	if err != nil {
 		return nil, errStorageUnavailable

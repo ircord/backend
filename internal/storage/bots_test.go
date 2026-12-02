@@ -19,6 +19,26 @@ func botsStore(t *testing.T, names ...string) *Store {
 	return s
 }
 
+// A name in IRCORD_OWNERS never makes a managed bot a server owner, like the two routes that
+// grant ownership.
+func TestConfiguredOwnersSkipManagedBots(t *testing.T) {
+	s := botsStore(t, "alice", "robo", "boss")
+	time.Sleep(time.Millisecond)
+	if _, err := s.LinkBotOwner("robo-id", "alice-id", BotOwnerFromPassword, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	unresolved, bots, err := s.ApplyConfiguredOwners([]string{"boss", "robo"})
+	if err != nil || len(unresolved) != 0 || !slices.Equal(bots, []string{"robo"}) {
+		t.Fatal("unexpected resolution", unresolved, bots, err)
+	}
+	if owner, _ := s.IsOwner("robo-id"); owner {
+		t.Fatal("a managed bot became a server owner")
+	}
+	if owner, _ := s.IsOwner("boss-id"); !owner {
+		t.Fatal("a person named next to the bot didn't become an owner")
+	}
+}
+
 func TestBotOwnerLinkAndRules(t *testing.T) {
 	ctx := context.Background()
 	s := botsStore(t, "alice", "bob", "robo", "boss", "chain")

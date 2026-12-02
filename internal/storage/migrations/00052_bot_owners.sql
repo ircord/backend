@@ -17,3 +17,5 @@ CREATE TABLE IF NOT EXISTS bot_owners (
 );
 CREATE INDEX IF NOT EXISTS bot_owners_owner ON bot_owners(owner_id);
 CREATE INDEX IF NOT EXISTS bot_owners_offered ON bot_owners(offered_to);
+-- A bot's activity list reads the owner log by target; every bot profile save adds a row.
+CREATE INDEX IF NOT EXISTS owner_audit_target ON owner_audit(target, created_ns DESC);

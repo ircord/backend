@@ -215,14 +215,7 @@ func Run(ctx context.Context) error {
 		return nil
 	}
 	authOptions.SessionEnded = router.EndSession
-	// A managed bot's connection stays on, so its profile and bot mode stay on the IRC server
-	// while the bot's program reconnects.
-	authOptions.SignedOut = func(owner string) error {
-		if managed, err := store.IsManagedBot(owner); err == nil && managed {
-			return nil
-		}
-		return manager.SignOut(owner)
-	}
+	authOptions.SignedOut = manager.SignOut
 	authOptions.BotOrphaned = func(bot string) { manager.SetManagedBot(bot, false) }
 	authOptions.SignedIn = manager.SignIn
 	sessions := auth.New(store, authOptions)
@@ -239,9 +232,12 @@ func Run(ctx context.Context) error {
 	// file storage never delay startup.
 	// Server owners named in IRCORD_OWNERS (#165). A name only ever resolves to an account that
 	// already existed when it was first configured; other owners are granted in Administration.
-	unresolved, err := store.ApplyConfiguredOwners(strings.Split(os.Getenv("IRCORD_OWNERS"), ","))
+	unresolved, configuredBots, err := store.ApplyConfiguredOwners(strings.Split(os.Getenv("IRCORD_OWNERS"), ","))
 	if err != nil {
 		return err
+	}
+	for _, name := range configuredBots {
+		slog.Warn("IRCORD_OWNERS names a bot account that someone manages; a bot can't be a server owner, so it is skipped", "username", name)
 	}
 	for _, name := range unresolved {
 		slog.Warn("IRCORD_OWNERS names an account that didn't exist when it was configured; grant it with the admin API instead", "username", name)

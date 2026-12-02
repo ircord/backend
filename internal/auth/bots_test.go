@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -249,7 +250,7 @@ func TestDeletingTheOwnerReleasesTheBot(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, call := range calls.list {
-		if strings.HasPrefix(call, "orphaned") || strings.HasPrefix(call, "signed-out "+account.ID) {
+		if strings.HasPrefix(call, "orphaned "+account.ID) || strings.HasPrefix(call, "signed-out "+account.ID) {
 			t.Fatal("deleting an account that owns nothing released a bot", calls.list)
 		}
 	}
@@ -268,6 +269,52 @@ func TestDeletingTheOwnerReleasesTheBot(t *testing.T) {
 	}
 	if _, _, err = store.AccountByUsername("newbot"); err != nil {
 		t.Fatal("the bot account went with its owner", err)
+	}
+}
+
+// A managed bot that signs out of its last device stays on IRC; once it is released it goes
+// offline like any account.
+func TestManagedBotStaysOnIRCWhenItSignsOut(t *testing.T) {
+	s, store, _, calls := botService(t)
+	alice := principalOf(t, s, "alice", "correct-horse", true)
+	robo := principalOf(t, s, "robo", "robo-password", true)
+	if _, err := store.LinkBotOwner(robo.Account.ID, alice.Account.ID, storage.BotOwnerFromPassword, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	calls.list = nil
+	if err := s.Logout(httptest.NewRecorder(), robo); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(calls.list, "signed-out "+robo.Account.ID) {
+		t.Fatal("a managed bot was taken off IRC when it signed out", calls.list)
+	}
+	if _, err := store.UnlinkBot(robo.Account.ID); err != nil {
+		t.Fatal(err)
+	}
+	again := principalOf(t, s, "robo", "robo-password", false)
+	calls.list = nil
+	if err := s.Logout(httptest.NewRecorder(), again); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(calls.list, "signed-out "+robo.Account.ID) {
+		t.Fatal("a released bot stayed on IRC after it signed out", calls.list)
+	}
+}
+
+// Whichever way a managed bot's account goes, its in-memory flag goes with it.
+func TestDeletingAManagedBotClearsItsFlag(t *testing.T) {
+	s, store, _, calls := botService(t)
+	alice := principalOf(t, s, "alice", "correct-horse", true)
+	robo := principalOf(t, s, "robo", "robo-password", true)
+	if _, err := store.LinkBotOwner(robo.Account.ID, alice.Account.ID, storage.BotOwnerFromPassword, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	calls.list = nil
+	if err := s.Delete(robo.Account.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(calls.list, "orphaned "+robo.Account.ID) {
+		t.Fatal("the deleted bot's flag stayed", calls.list)
 	}
 }
 
