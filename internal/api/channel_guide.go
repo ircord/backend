@@ -24,13 +24,14 @@ import (
 
 // ChannelGuideChannel is one guide entry as a member sees it.
 type ChannelGuideChannel struct {
-	Channel     string `json:"channel"`
-	Group       string `json:"group,omitempty"`
-	Description string `json:"description,omitempty"`
-	State       string `json:"state" enum:"everyone,suggested,listed"`
-	Topic       string `json:"topic,omitempty"`
-	Members     *int   `json:"members,omitempty" minimum:"0" doc:"Member count, when the server could be asked"`
-	NSFW        bool   `json:"nsfw" doc:"The channel's operators marked it as sensitive content"`
+	Channel     string   `json:"channel"`
+	Group       string   `json:"group,omitempty"`
+	Description string   `json:"description,omitempty"`
+	State       string   `json:"state" enum:"everyone,suggested,listed"`
+	Topic       string   `json:"topic,omitempty"`
+	Members     *int     `json:"members,omitempty" minimum:"0" doc:"Member count, when the server could be asked"`
+	NSFW        bool     `json:"nsfw" doc:"The channel's operators marked it as sensitive content"`
+	Tags        []string `json:"tags" nullable:"false" maxItems:"8" doc:"Channel tags its operators chose from the server's tag list"`
 }
 
 // ChannelGuideView is the guide a member picks channels from.
@@ -179,9 +180,14 @@ func (s *Server) memberGuide(ctx context.Context, owner string) (ChannelGuideVie
 	for _, e := range guide.Entries {
 		names = append(names, e.Channel)
 	}
-	nsfw := s.Manager.HomeChannelsNSFW(owner, names)
+	classified := s.Manager.HomeChannelsClassification(owner, names)
 	for _, e := range guide.Entries {
-		item := ChannelGuideChannel{Channel: e.Channel, Group: e.Group, Description: e.Description, State: e.State, NSFW: nsfw[e.Channel]}
+		class := classified[e.Channel]
+		tags := class.Tags
+		if tags == nil {
+			tags = []string{}
+		}
+		item := ChannelGuideChannel{Channel: e.Channel, Group: e.Group, Description: e.Description, State: e.State, NSFW: class.NSFW, Tags: tags}
 		if known {
 			fact, exists := facts[channelguide.Fold(e.Channel)]
 			if exists && hiddenChannel(fact) || !exists && e.State != channelguide.Everyone {

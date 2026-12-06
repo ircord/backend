@@ -59,6 +59,9 @@ type SearchQuery struct {
 	Before, After                      time.Time
 	Author, Cursor, Source             string
 	Limit                              int
+	// Selection narrows the conversations by server-wide view
+	// participation, channel tag and sensitivity; see SelectConversations.
+	Selection ContentSelection
 }
 
 type SearchPage struct {
@@ -78,7 +81,15 @@ func searchScope(owner string, in SearchQuery) string {
 		HasQuery                           bool
 		From, Mentions, Conversations, Has []string
 		Before, After                      time.Time
-	}{owner, strings.Join(msgindex.SearchTokens(in.Query), " "), in.Author, in.Source, in.Query != "", canonical(in.From), canonical(in.Mentions), canonical(in.Conversations), canonical(in.Has), in.Before.UTC(), in.After.UTC()}
+		// A selection that keeps every conversation leaves the scope, and
+		// so existing cursors, unchanged.
+		Scope       string   `json:",omitempty"`
+		ChannelTags []string `json:",omitempty"`
+		Sensitive   string   `json:",omitempty"`
+	}{Owner: owner, Query: strings.Join(msgindex.SearchTokens(in.Query), " "), Author: in.Author, Source: in.Source, HasQuery: in.Query != "", From: canonical(in.From), Mentions: canonical(in.Mentions), Conversations: canonical(in.Conversations), Has: canonical(in.Has), Before: in.Before.UTC(), After: in.After.UTC()}
+	if sel, err := in.Selection.normal(); err == nil && sel.narrows() {
+		value.Scope, value.ChannelTags, value.Sensitive = sel.Scope, sel.ChannelTags, sel.Sensitive
+	}
 	raw, _ := json.Marshal(value)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:16])
@@ -159,7 +170,11 @@ func (m *Manager) searchRetained(ctx context.Context, owner string, in SearchQue
 		return page, err
 	}
 	in.Query = strings.TrimSpace(in.Query)
-	filtered := len(in.From)+len(in.Mentions)+len(in.Conversations)+len(in.Has) > 0 || !in.Before.IsZero() || !in.After.IsZero() || in.Author != ""
+	sel, selErr := in.Selection.normal()
+	if selErr != nil {
+		return page, invalidSearch(selErr.Error())
+	}
+	filtered := len(in.From)+len(in.Mentions)+len(in.Conversations)+len(in.Has)+len(sel.ChannelTags) > 0 || !in.Before.IsZero() || !in.After.IsZero() || in.Author != ""
 	if utf8.RuneCountInString(in.Query) > 200 || !filtered && utf8.RuneCountInString(in.Query) < 2 {
 		return page, invalidSearch("enter at least two characters or choose a filter; search text can have at most 200 characters")
 	}
@@ -225,6 +240,12 @@ func (m *Manager) searchRetained(ctx context.Context, owner string, in SearchQue
 			}
 			f.Conversations = append(f.Conversations, cid)
 		}
+		if len(f.Conversations) == 0 {
+			f.MatchNone = true
+		}
+	}
+	if sel.narrows() && len(f.Conversations) > 0 {
+		f.Conversations = m.selectLocked(w, owner, f.Conversations, sel)
 		if len(f.Conversations) == 0 {
 			f.MatchNone = true
 		}
@@ -331,7 +352,7 @@ func (m *Manager) searchRetained(ctx context.Context, owner string, in SearchQue
 				reason = "continuation"
 			case len(in.Conversations) != 1:
 				reason = "unsupported-scope"
-			case len(in.From)+len(in.Mentions)+len(in.Has) > 0 || in.Author != "" || !in.Before.IsZero() || !in.After.IsZero() || in.Query == "":
+			case len(in.From)+len(in.Mentions)+len(in.Has) > 0 || in.Author != "" || !in.Before.IsZero() || !in.After.IsZero() || in.Query == "" || sel.narrows():
 				reason = "unsupported-filters"
 			default:
 				reason = "capability-unavailable"

@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
+	"ircord/backend/internal/channeltag"
 )
 
 var (
@@ -164,17 +165,24 @@ type Shortcut struct {
 }
 
 type ClientPreferences struct {
-	Startup          Startup               `json:"startup" required:"false"`
-	Events           string                `json:"events" required:"false" enum:"show,collapse,hide"`
-	NetworkIcons     map[string]string     `json:"networkIcons" required:"false" maxProperties:"30" doc:"Network IDs mapped to PNG, JPEG or WebP data URLs up to 64 KiB each."`
-	RegisterChannels *bool                 `json:"registerChannels" required:"false" doc:"Register new home-network channels. Defaults to true."`
-	AskBeforeEmbeds  bool                  `json:"askBeforeEmbeds" required:"false"`
-	ShowNSFW         bool                  `json:"showNsfw" required:"false"`
-	NSFWNetworks     map[string]bool       `json:"nsfwNetworks" required:"false" maxProperties:"100" doc:"Legacy opt-ins by network ID."`
-	Speech           SpeechService         `json:"speech" required:"false" doc:"Speech service settings. API keys stay on the device."`
-	Shortcuts        map[string][]Shortcut `json:"shortcuts" required:"false" maxProperties:"100" doc:"Keyboard overrides by action. An empty list clears the bindings for that action."`
-	SidebarOrder     map[string][]string   `json:"sidebarOrder" required:"false" maxProperties:"50" doc:"Up to 200 ordered conversation IDs per sidebar section."`
-	ChannelGuideSeen bool                  `json:"channelGuideSeen" required:"false"`
+	Startup          Startup                `json:"startup" required:"false"`
+	Events           string                 `json:"events" required:"false" enum:"show,collapse,hide"`
+	NetworkIcons     map[string]string      `json:"networkIcons" required:"false" maxProperties:"30" doc:"Network IDs mapped to PNG, JPEG or WebP data URLs up to 64 KiB each."`
+	RegisterChannels *bool                  `json:"registerChannels" required:"false" doc:"Register new home-network channels. Defaults to true."`
+	AskBeforeEmbeds  bool                   `json:"askBeforeEmbeds" required:"false"`
+	ShowNSFW         bool                   `json:"showNsfw" required:"false"`
+	NSFWNetworks     map[string]bool        `json:"nsfwNetworks" required:"false" maxProperties:"100" doc:"Legacy opt-ins by network ID."`
+	Speech           SpeechService          `json:"speech" required:"false" doc:"Speech service settings. API keys stay on the device."`
+	Shortcuts        map[string][]Shortcut  `json:"shortcuts" required:"false" maxProperties:"100" doc:"Keyboard overrides by action. An empty list clears the bindings for that action."`
+	SidebarOrder     map[string][]string    `json:"sidebarOrder" required:"false" maxProperties:"50" doc:"Up to 200 ordered conversation IDs per sidebar section."`
+	ChannelGuideSeen bool                   `json:"channelGuideSeen" required:"false"`
+	ContentViews     map[string]ContentView `json:"contentViews" required:"false" maxProperties:"20" doc:"Stored filters of each server-wide view, keyed by view name such as links, gallery or news. The channel selection is not stored."`
+}
+
+// ContentView is the stored filter of one server-wide view.
+type ContentView struct {
+	ChannelTags []string `json:"channelTags" required:"false" maxItems:"8" doc:"Channel tag IDs the view filters by"`
+	IncludeNSFW bool     `json:"includeNsfw" required:"false" doc:"The view's Include NSFW switch; off by default"`
 }
 
 type StoredPreferences struct {
@@ -242,6 +250,19 @@ func (p ClientPreferences) Clean() ClientPreferences {
 			}
 		}
 		p.SidebarOrder[section] = order
+	}
+	p.ContentViews = limitMap(p.ContentViews, 20, func(view string, _ ContentView) bool {
+		return objectID.MatchString(view)
+	})
+	for view, v := range p.ContentViews {
+		tags := []string{}
+		for _, id := range v.ChannelTags {
+			if channeltag.ValidID(id) && !slices.Contains(tags, id) && len(tags) < channeltag.MaxPerChannel {
+				tags = append(tags, id)
+			}
+		}
+		v.ChannelTags = tags
+		p.ContentViews[view] = v
 	}
 	return p
 }

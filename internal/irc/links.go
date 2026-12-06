@@ -55,6 +55,9 @@ type LinkQuery struct {
 	Since, Until  time.Time
 	Cursor        string
 	Limit         int
+	// Selection narrows the channels by server-wide view participation, tag
+	// and sensitivity; see SelectConversations.
+	Selection ContentSelection
 }
 
 // Links pages the account's link catalog: links posted in its channels,
@@ -80,6 +83,10 @@ func (m *Manager) Links(owner string, in LinkQuery) (LinkPage, error) {
 	if len(in.Conversations) > 50 {
 		return page, fmt.Errorf("at most 50 conversations can be selected")
 	}
+	sel, err := in.Selection.normal()
+	if err != nil {
+		return page, err
+	}
 	if !in.Until.IsZero() && !in.Since.IsZero() && !in.Until.After(in.Since) {
 		return page, fmt.Errorf("until must be after since")
 	}
@@ -99,13 +106,20 @@ func (m *Manager) Links(owner string, in LinkQuery) (LinkPage, error) {
 			return page, ErrNotFound
 		}
 	}
+	filter := storage.LinkFilter{Conversations: in.Conversations, Network: in.Network, Query: in.Query, Host: in.Host, Kinds: in.Kinds, Since: in.Since, Until: in.Until}
+	if sel.narrows() {
+		// The resolved list replaces the caller's: every card, count and
+		// source then comes from these channels only.
+		filter.Conversations = m.selectLocked(w, owner, in.Conversations, sel)
+		filter.MatchNone = len(filter.Conversations) == 0
+	}
 	store := w.store
 	w.mu.Unlock()
 	// The catalog lives in durable storage; a workspace without it has none.
 	if store == nil {
 		return page, nil
 	}
-	groups, next, err := store.Links(owner, storage.LinkFilter{Conversations: in.Conversations, Network: in.Network, Query: in.Query, Host: in.Host, Kinds: in.Kinds, Since: in.Since, Until: in.Until}, in.Cursor, in.Limit, LinkSourcesPerCard)
+	groups, next, err := store.Links(owner, filter, in.Cursor, in.Limit, LinkSourcesPerCard)
 	if errors.Is(err, storage.ErrInvalidCursor) {
 		return page, err
 	}
@@ -147,7 +161,16 @@ func (m *Manager) linkSourceNSFW(w *workspace, conversation, network string) (bo
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	conv, ok := w.conversations[conversation]
-	if !ok || w.deleted || conv.NetworkID != network || conv.Kind != "channel" || conv.Party != nil {
+	if !ok || w.deleted || conv.NetworkID != network {
+		return false, false
+	}
+	return m.channelNSFWLocked(w, conv)
+}
+
+// channelNSFWLocked is a channel's sensitive-content classification and
+// whether it is known; see linkSourceNSFW. Callers hold w.mu.
+func (m *Manager) channelNSFWLocked(w *workspace, conv Conversation) (bool, bool) {
+	if w.deleted || conv.Kind != "channel" || conv.Party != nil {
 		return false, false
 	}
 	if identity := conv.ChannelIdentity; identity != nil {

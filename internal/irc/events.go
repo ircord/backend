@@ -121,7 +121,8 @@ func (m *Manager) Subscribe(owner string, after uint64) ([]Event, <-chan Event, 
 		}
 	}
 	// Re-encode older durable DTOs so reconnect replay satisfies the current
-	// schema, including default-false channel sensitivity on legacy settings.
+	// schema, including default-false channel sensitivity, an empty tag list and
+	// automatic server-wide view participation on legacy settings.
 	for i := range replay {
 		switch replay[i].Type {
 		case "network.updated":
@@ -136,6 +137,10 @@ func (m *Manager) Subscribe(owner string, after uint64) ([]Event, <-chan Event, 
 			if json.Unmarshal(replay[i].Data, &conv) != nil {
 				valid = false
 				break
+			}
+			if conv.ChannelSettings != nil {
+				settings := normalChannelSettings(*conv.ChannelSettings)
+				conv.ChannelSettings = &settings
 			}
 			replay[i].Data, _ = json.Marshal(conv)
 		}

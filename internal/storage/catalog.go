@@ -29,6 +29,9 @@ type LinkFilter struct {
 	Kinds []string
 	// Since and Until bound when a link was posted (Until exclusive).
 	Since, Until time.Time
+	// MatchNone matches no link, for a selection that resolved to no
+	// conversations (an empty Conversations list would match them all).
+	MatchNone bool
 }
 
 // LinkSourceRow is one post of a link, with its stored message.
@@ -95,6 +98,9 @@ func parseLinkCursor(raw string) (linkCursor, error) {
 func linkScope(owner string, f LinkFilter) (string, []any) {
 	q := " FROM message_links l JOIN messages m ON m.owner=l.owner AND m.id=l.message AND m.conversation=l.conversation JOIN entities e ON e.owner=l.owner AND e.kind='conversation' AND e.id=l.conversation WHERE l.owner=? AND " + catalogRows + " AND json_extract(e.payload,'$.kind')='channel' AND l.sender NOT IN (SELECT member FROM ignored_senders WHERE owner=l.owner)"
 	args := []any{owner}
+	if f.MatchNone {
+		q += " AND 0"
+	}
 	if len(f.Conversations) > 0 {
 		q += " AND l.conversation IN (?" + strings.Repeat(",?", len(f.Conversations)-1) + ")"
 		for _, c := range f.Conversations {

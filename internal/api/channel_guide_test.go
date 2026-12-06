@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -105,9 +106,9 @@ type guideRig struct {
 	mClient *http.Client
 }
 
-func newGuideRig(t *testing.T, home irc.NetworkConfig, withErgo bool) guideRig {
+func newGuideRig(t *testing.T, home irc.NetworkConfig, withErgo bool, customize ...func(*irc.Options)) guideRig {
 	t.Helper()
-	base, _, store, sessions := authenticatedApp(t, func(o *irc.Options) { o.Home = home })
+	base, _, store, sessions := authenticatedApp(t, append([]func(*irc.Options){func(o *irc.Options) { o.Home = home }}, customize...)...)
 	var client *ergo.Client
 	var list *fakeErgoChannels
 	if withErgo {
@@ -146,7 +147,13 @@ func decode[T any](t *testing.T, raw []byte) T {
 
 func TestChannelGuideOwnersCurateAndMembersChoose(t *testing.T) {
 	home := irc.NetworkConfig{ID: "ircord", Name: "IRCord", Host: "127.0.0.1", Port: silentIRC(t), AutoJoin: []string{"#lobby"}}
-	r := newGuideRig(t, home, true)
+	// #food's operators tagged it and marked it sensitive. The silent server sends no
+	// NETWORK name, so the shared key is the host and port alone.
+	r := newGuideRig(t, home, true, func(o *irc.Options) {
+		if err := o.Store.SaveSharedChannel("127.0.0.1:"+strconv.Itoa(home.Port)+"/", "#food", []byte(`{"tags":["news"],"nsfw":true}`)); err != nil {
+			t.Fatal(err)
+		}
+	})
 	r.list.set(
 		ergoChannel("#lobby", 40, "founder"),
 		ergoChannel("#games", 12, "alice"),
@@ -210,6 +217,14 @@ func TestChannelGuideOwnersCurateAndMembersChoose(t *testing.T) {
 	}
 	if e := view.Entries[1]; e.Channel != "#games" || e.Members == nil || *e.Members != 12 || e.Topic != "about #games" || e.State != channelguide.Suggested {
 		t.Fatalf("games entry = %+v", e)
+	}
+	// Listed channels carry the classification their operators shared.
+	if e := view.Entries[2]; e.Channel != "#food" || !e.NSFW || !slices.Equal(e.Tags, []string{"news"}) {
+		t.Fatalf("food entry = %+v", e)
+	}
+	raw := string(request(t, r.mClient, "GET", r.url+"/api/v1/networks/ircord/channel-guide", nil, 200))
+	if e := view.Entries[0]; e.Channel != "#lobby" || e.NSFW || e.Tags == nil || len(e.Tags) != 0 || !strings.Contains(raw, `"channel":"#lobby"`) || strings.Contains(raw, `"tags":null`) {
+		t.Fatalf("untagged entry = %+v in %s", e, raw)
 	}
 	other := decode[ChannelGuideView](t, request(t, r.oClient, "GET", r.url+"/api/v1/networks/ircord/channel-guide", nil, 200))
 	if other.Available {
