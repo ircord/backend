@@ -102,6 +102,35 @@ func status422(err error) bool {
 	return errors.As(err, &service) && service.Status == 422
 }
 
+// Frames stored before tags and serverViews existed replay with the current
+// schema's defaults, never null or an empty enum value.
+func TestLegacyChannelSettingsReplayDefaultsTagsAndServerViews(t *testing.T) {
+	f := newInboxFixture(t)
+	tagChannel(t, f.m, "alice", "net", "#dev", "@", "nt", true)
+	if _, err := f.store.DB.Exec("UPDATE events SET payload=json_remove(payload,'$.data.channelSettings.tags','$.data.channelSettings.serverViews','$.data.inServerViews') WHERE owner=?", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	events, _, valid, stop := f.m.Subscribe("alice", 0)
+	stop()
+	if !valid {
+		t.Fatal("legacy replay was rejected")
+	}
+	found := false
+	for _, event := range events {
+		data := string(event.Data)
+		if event.Type != "conversation.updated" || !strings.Contains(data, `"channelSettings"`) {
+			continue
+		}
+		found = true
+		if !strings.Contains(data, `"tags":[]`) || !strings.Contains(data, `"serverViews":"auto"`) || strings.Contains(data, `"tags":null`) {
+			t.Fatalf("legacy settings replayed outside the schema: %s", data)
+		}
+	}
+	if !found {
+		t.Fatalf("no replayed channel settings: %+v", events)
+	}
+}
+
 func TestServerViewsParticipationRule(t *testing.T) {
 	settings := func(views string) *ChannelSettings {
 		v := defaultChannelSettings()
@@ -260,7 +289,11 @@ func TestChannelTagSettingsWriteCheckValidationAndDelivery(t *testing.T) {
 		t.Fatalf("former operator changed tags: %v", err)
 	}
 	// A member who leaves keeps no settings and leaves server-wide views.
-	gone := changeConversation(t, f.m, "bob", member.ID, func(c *Conversation) { c.Joined = false })
+	public := tagChannel(t, f.m, "bob", "b", "#public", "", "nt", true)
+	if public.ChannelSettings == nil || !public.InServerViews {
+		t.Fatalf("public channel before leaving: %+v", public)
+	}
+	gone := changeConversation(t, f.m, "bob", public.ID, func(c *Conversation) { c.Joined = false })
 	if gone.ChannelSettings != nil || gone.InServerViews {
 		t.Fatalf("former member: %+v", gone)
 	}
@@ -272,7 +305,10 @@ func TestChannelTagSettingsWriteCheckValidationAndDelivery(t *testing.T) {
 type linkWorld struct {
 	f                                    *inboxFixture
 	news, pics, secret, fresh, lobby, dm Conversation
-	bobNews, bobOnly                     Conversation
+	// legacy is retained history from before verified channel identities:
+	// its classification is unknown.
+	legacy           Conversation
+	bobNews, bobOnly Conversation
 }
 
 func newLinkWorld(t *testing.T) linkWorld {
@@ -290,6 +326,7 @@ func newLinkWorld(t *testing.T) linkWorld {
 	v.dm = Conversation{ID: w.connections["a"].conversationID("peer"), NetworkID: "a", Kind: "direct", Name: "peer", MemberIDs: []string{}, MemberModes: map[string]string{}}
 	w.conversations[v.dm.ID] = v.dm
 	w.emit("conversation.updated", v.dm)
+	v.legacy = w.connections["a"].conversation("#legacy")
 	w.mu.Unlock()
 	v.news = setTags(t, f.m, "alice", v.news, "", "news")
 	v.pics = setTags(t, f.m, "alice", v.pics, "", "gallery")
@@ -306,6 +343,7 @@ func newLinkWorld(t *testing.T) linkWorld {
 	postLink(t, f.m, "alice", v.lobby, "a:lobby", "hi https://lobby.test/l", at(6))
 	postLink(t, f.m, "alice", v.lobby, "a:shared2", "same https://shared.test/x", at(7))
 	postLink(t, f.m, "alice", v.dm, "a:dm", "private https://dm.test/d", at(8))
+	postLink(t, f.m, "alice", v.legacy, "a:legacy", "old https://legacy.test/o", at(8))
 	postLink(t, f.m, "bob", v.bobNews, "b:news", "bob https://bob.test/news", at(9))
 	postLink(t, f.m, "bob", v.bobOnly, "b:only", "bob https://bob.test/only", at(10))
 	return v
@@ -352,7 +390,7 @@ func sameHosts(a, b map[string]int) bool {
 
 func TestContentSelectionLinks(t *testing.T) {
 	v := newLinkWorld(t)
-	all := hosts("news.test", 1, "pics.test", 1, "shared.test", 2, "secret.test", 1, "fresh.test", 1, "lobby.test", 1)
+	all := hosts("news.test", 1, "pics.test", 1, "shared.test", 2, "secret.test", 1, "fresh.test", 1, "lobby.test", 1, "legacy.test", 1)
 	check := func(name string, q LinkQuery, want map[string]int) {
 		t.Helper()
 		if got := v.links(t, "alice", q); !sameHosts(got, want) {
@@ -485,7 +523,7 @@ func TestChannelTagListAndSearchSelection(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	everything := ids(v.news, v.pics, v.secret, v.fresh, v.lobby, v.dm)
+	everything := ids(v.news, v.pics, v.secret, v.fresh, v.lobby, v.dm, v.legacy)
 	for _, tc := range []struct {
 		name string
 		sel  ContentSelection

@@ -89,11 +89,13 @@ func (m *Manager) selectLocked(w *workspace, owner string, candidates []string, 
 		}
 	}
 	out := []string{}
+	seen := make(map[string]bool, len(candidates))
 	for _, id := range candidates {
 		conv, ok := w.conversations[id]
-		if !ok || slices.Contains(out, id) {
+		if !ok || seen[id] {
 			continue
 		}
+		seen[id] = true
 		if sel.Scope == "server" && !inServerViews(conv) {
 			continue
 		}

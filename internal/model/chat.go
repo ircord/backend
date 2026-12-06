@@ -198,7 +198,7 @@ type Conversation struct {
 	// mode changes. Neither is stored or sent.
 	ModesKnown    bool              `json:"-"`
 	HiddenModes   string            `json:"-"`
-	InServerViews bool              `json:"inServerViews" readOnly:"true" doc:"The channel takes part in your server-wide views: you are joined, its shared settings are known, and its serverViews setting is include, or auto while the channel is neither secret, private, invite-only nor keyed. Unknown channel modes count as hidden. Always false for direct messages."`
+	InServerViews bool              `json:"inServerViews" readOnly:"true" doc:"The channel takes part in your server-wide views: you are joined, its shared settings are known, and its serverViews setting is include, or auto while the channel is neither secret, private, invite-only nor keyed. Unknown channel modes count as hidden. After a server restart it stays false until the channel is joined again. Always false for direct messages."`
 	ModeParams    map[string]string `json:"modeParams,omitempty"`
 	TopicSetBy    string            `json:"topicSetBy,omitempty"`
 	TopicSetAt    *time.Time        `json:"topicSetAt,omitempty"`
