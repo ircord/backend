@@ -21,11 +21,12 @@ type SearchInput struct {
 	Cursor         string    `query:"cursor" maxLength:"512"`
 	Limit          int       `query:"limit" default:"50" minimum:"1" maximum:"100"`
 	Source         string    `query:"source" enum:"retained,upstream" doc:"Search retained messages or request a bounded upstream search."`
+	ContentSelectionInput
 }
 
 func (s *Server) registerSearch() {
 	huma.Get(s.API, "/api/v1/search", func(ctx context.Context, in *SearchInput) (*Output[irc.SearchPage], error) {
-		page, err := s.Manager.SearchMessagesContext(ctx, owner(ctx), irc.SearchQuery{Query: in.Q, From: in.From, Mentions: in.Mentions, Conversations: in.ConversationID, Has: in.Has, Before: in.Before, After: in.After, Author: in.Author, Cursor: in.Cursor, Limit: in.Limit, Source: in.Source})
+		page, err := s.Manager.SearchMessagesContext(ctx, owner(ctx), irc.SearchQuery{Query: in.Q, From: in.From, Mentions: in.Mentions, Conversations: in.ConversationID, Has: in.Has, Before: in.Before, After: in.After, Author: in.Author, Cursor: in.Cursor, Limit: in.Limit, Source: in.Source, Selection: in.selection()})
 		var invalid *irc.SearchValidationError
 		if errors.As(err, &invalid) {
 			return nil, huma.Error422UnprocessableEntity(invalid.Detail)

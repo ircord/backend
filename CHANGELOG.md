@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### New
+
+- Once your app supports it, channel operators can tag their channel as news or gallery and choose whether it takes part in server-wide views. Secret, private, invite-only and keyed channels stay out unless their operators include them. Links and search can show only those channels, filter them by tag, and leave out NSFW channels.
+
 ## v0.15.0 — 2026-12-02
 
 ### New

@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"ircord/backend/internal/channeltag"
 	"ircord/backend/internal/model"
 )
 
@@ -24,10 +26,35 @@ type ChannelSettingsInput struct {
 	Notifications *string
 	GroupMentions *string
 	NSFW          *bool
+	// Tags replaces the channel's tags; an empty list removes them all.
+	Tags        *[]string
+	ServerViews *string
 }
 
 func defaultChannelSettings() ChannelSettings {
-	return ChannelSettings{Notifications: "default", GroupMentions: "ops"}
+	return ChannelSettings{Notifications: "default", GroupMentions: "ops", Tags: []string{}, ServerViews: "auto"}
+}
+
+// hiddenModes keep a channel out of server-wide views unless its operators
+// choose include: secret, private, invite-only and key. The channel guide
+// hides secret, invite-only and keyed channels by the same reasoning.
+const hiddenModes = "spik"
+
+// inServerViews is the participation rule of server-wide views for one of the
+// account's conversations. It reads only what the account's own connection
+// verified: the joined state, the shared settings applied at the join, and the
+// mode list received since the join. Unknown modes count as hidden.
+func inServerViews(conv Conversation) bool {
+	if conv.Kind != "channel" || conv.Party != nil || !conv.Joined || conv.Kicked != nil || conv.ChannelSettings == nil {
+		return false
+	}
+	switch conv.ChannelSettings.ServerViews {
+	case "include":
+		return true
+	case "exclude":
+		return false
+	}
+	return conv.ModesKnown && conv.HiddenModes == ""
 }
 
 // sharedNetworkKey identifies the upstream network independently of the
@@ -117,6 +144,12 @@ func normalChannelSettings(v ChannelSettings) ChannelSettings {
 	default:
 		v.GroupMentions = "ops"
 	}
+	switch v.ServerViews {
+	case "auto", "include", "exclude":
+	default:
+		v.ServerViews = "auto"
+	}
+	v.Tags = channeltag.Normalize(v.Tags)
 	return v
 }
 
@@ -140,6 +173,7 @@ func (m *Manager) sharedChannel(network, channel string) (ChannelSettings, bool)
 // read, the conversation keeps what it has rather than falling back to
 // defaults. Callers hold w.mu.
 func (c *connection) applyChannelSettings(conv *Conversation) {
+	defer func() { conv.InServerViews = inServerViews(*conv) }()
 	if conv.Party != nil {
 		return
 	}
@@ -156,10 +190,12 @@ func (c *connection) applyChannelSettings(conv *Conversation) {
 }
 
 // clearChannelSettings removes channel policy from a channel this account is
-// no longer in, so a non-member never sees values that look current.
+// no longer in, so a non-member never sees values that look current. Such a
+// channel takes no part in server-wide views.
 func clearChannelSettings(conv *Conversation) {
 	if conv.Kind == "channel" {
 		conv.ChannelSettings = nil
+		conv.InServerViews = false
 	}
 }
 
@@ -184,6 +220,18 @@ func (m *Manager) SetChannelSettings(owner, conversation string, in ChannelSetti
 		case "all", "ops", "off":
 		default:
 			return Conversation{}, fmt.Errorf("group mentions must be all, ops or off")
+		}
+	}
+	if in.ServerViews != nil {
+		switch *in.ServerViews {
+		case "auto", "include", "exclude":
+		default:
+			return Conversation{}, fmt.Errorf("server views must be auto, include or exclude")
+		}
+	}
+	if in.Tags != nil {
+		if detail := channeltag.Check(*in.Tags); detail != "" {
+			return Conversation{}, serviceError(422, detail)
 		}
 	}
 	w := m.space(owner)
@@ -226,7 +274,14 @@ func (m *Manager) SetChannelSettings(owner, conversation string, in ChannelSetti
 	if in.NSFW != nil {
 		value.NSFW = *in.NSFW
 	}
-	if value.Notifications == before.Notifications && value.GroupMentions == before.GroupMentions && value.NSFW == before.NSFW {
+	if in.Tags != nil {
+		value.Tags = channeltag.Normalize(*in.Tags)
+	}
+	if in.ServerViews != nil {
+		value.ServerViews = *in.ServerViews
+	}
+	if value.Notifications == before.Notifications && value.GroupMentions == before.GroupMentions && value.NSFW == before.NSFW &&
+		slices.Equal(value.Tags, before.Tags) && value.ServerViews == before.ServerViews {
 		// Nothing changes: no write, no broadcast, and "last changed by" stays true.
 		m.sharedMu.Unlock()
 		w.mu.Lock()
@@ -303,6 +358,7 @@ func (m *Manager) publishChannelSettings(network, channel string) {
 						continue
 					}
 					conv.ChannelIdentity, conv.ChannelSettings = identity, &value
+					conv.InServerViews = inServerViews(conv)
 					if before != nil && equal(*before, value) {
 						continue
 					}

@@ -108,8 +108,9 @@ type connection struct {
 	roster             map[string]map[string]bool // channel members seen on this IRC connection; see presence.go
 	arrivals           map[string]bool            // channels whose next JOIN of ours is a real arrival
 	nicks              map[string]string
-	rosterEvent        rosterScope  // what the latest event can change; see members.go
-	rosterClient       *girc.Client // the attempt whose roster was last refreshed in full
+	rosterEvent        rosterScope       // what the latest event can change; see members.go
+	rosterClient       *girc.Client      // the attempt whose roster was last refreshed in full
+	hiddenModes        map[string]string // folded channel -> its set modes among s, p, i and k, once its mode list arrived after our latest join; see hiddenModeChange
 	caps               map[string]bool
 	capOffers          map[string]string
 	capValues          map[string]string

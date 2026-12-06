@@ -174,6 +174,8 @@ type ChannelSettings struct {
 	NSFW          bool       `json:"nsfw" doc:"Links from this channel contain sensitive content; false by default."`
 	Notifications string     `json:"notifications" enum:"default,all,mentions,none" doc:"Channel notification level for every member; default uses each member's own channel default."`
 	GroupMentions string     `json:"groupMentions" enum:"all,ops,off" doc:"Who may reach the channel with @here, @channel and @everyone: anyone, channel operators (default), or nobody. Role mentions such as @operator stay open to everyone."`
+	Tags          []string   `json:"tags" nullable:"false" maxItems:"8" doc:"Channel tags from the server's tag list (GET /api/v1/channel-tags): what the channel contributes to server-wide views, such as news or gallery."`
+	ServerViews   string     `json:"serverViews" enum:"auto,include,exclude" doc:"Whether the channel takes part in server-wide views. auto (default) takes part unless the channel is secret, private, invite-only or has a key; include and exclude override that."`
 	UpdatedBy     string     `json:"updatedBy,omitempty" doc:"IRC nick of the operator who last changed these settings."`
 	UpdatedAt     *time.Time `json:"updatedAt,omitempty"`
 }
@@ -189,26 +191,33 @@ type Conversation struct {
 	ChannelIdentity *ChannelIdentity `json:"-"`
 	Party           *Party           `json:"party,omitempty"`
 	// ChannelSettings is present on joined channels once the shared values are known.
-	ChannelSettings *ChannelSettings  `json:"channelSettings,omitempty"`
-	ModeParams      map[string]string `json:"modeParams,omitempty"`
-	TopicSetBy      string            `json:"topicSetBy,omitempty"`
-	TopicSetAt      *time.Time        `json:"topicSetAt,omitempty"`
-	CreatedAt       *time.Time        `json:"createdAt,omitempty"`
-	URL             string            `json:"url,omitempty"`
-	MemberModes     map[string]string `json:"memberModes" nullable:"false"`
-	Modes           string            `json:"modes"`
-	ID              string            `json:"id"`
-	NetworkID       string            `json:"networkId"`
-	Kind            string            `json:"kind" enum:"channel,direct"`
-	Name            string            `json:"name"`
-	Target          string            `json:"target,omitempty"`
-	Topic           string            `json:"topic"`
-	UnreadCount     int               `json:"unreadCount"`
-	MentionCount    int               `json:"mentionCount"`
-	UnreadFrom      string            `json:"unreadFrom,omitempty" doc:"Message a manual mark-as-unread starts at; cleared when the conversation is read again"`
-	Favorite        bool              `json:"favorite"`
-	MemberIDs       []string          `json:"memberIds" nullable:"false"`
-	Joined          bool              `json:"joined"`
+	ChannelSettings *ChannelSettings `json:"channelSettings,omitempty"`
+	// ModesKnown records that the account's own connection received the
+	// channel's mode list since its latest join; HiddenModes are then the
+	// channel's set modes among s, p, i and k, tracked from that list and later
+	// mode changes. Neither is stored or sent.
+	ModesKnown    bool              `json:"-"`
+	HiddenModes   string            `json:"-"`
+	InServerViews bool              `json:"inServerViews" readOnly:"true" doc:"The channel takes part in your server-wide views: you are joined, its shared settings are known, and its serverViews setting is include, or auto while the channel is neither secret, private, invite-only nor keyed. Unknown channel modes count as hidden. Always false for direct messages."`
+	ModeParams    map[string]string `json:"modeParams,omitempty"`
+	TopicSetBy    string            `json:"topicSetBy,omitempty"`
+	TopicSetAt    *time.Time        `json:"topicSetAt,omitempty"`
+	CreatedAt     *time.Time        `json:"createdAt,omitempty"`
+	URL           string            `json:"url,omitempty"`
+	MemberModes   map[string]string `json:"memberModes" nullable:"false"`
+	Modes         string            `json:"modes"`
+	ID            string            `json:"id"`
+	NetworkID     string            `json:"networkId"`
+	Kind          string            `json:"kind" enum:"channel,direct"`
+	Name          string            `json:"name"`
+	Target        string            `json:"target,omitempty"`
+	Topic         string            `json:"topic"`
+	UnreadCount   int               `json:"unreadCount"`
+	MentionCount  int               `json:"mentionCount"`
+	UnreadFrom    string            `json:"unreadFrom,omitempty" doc:"Message a manual mark-as-unread starts at; cleared when the conversation is read again"`
+	Favorite      bool              `json:"favorite"`
+	MemberIDs     []string          `json:"memberIds" nullable:"false"`
+	Joined        bool              `json:"joined"`
 	// Kicked is set while you are out of a channel because someone kicked you.
 	Kicked *Kick `json:"kicked,omitempty" doc:"Who kicked you from this channel and why; cleared when you join it again. IRCord doesn't rejoin a channel you were kicked from."`
 }

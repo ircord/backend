@@ -1,5 +1,7 @@
 package irc
 
+import "slices"
+
 // Support for the channel guide (#258). The guide itself lives in the API layer; these helpers
 // answer what it needs from the account's connection to the home network.
 
@@ -55,11 +57,19 @@ func (m *Manager) HomeChannelOf(owner, conversation string) (HomeChannel, error)
 	return HomeChannel{Name: target, Nick: w.networks[conv.NetworkID].Nick, Operator: op}, nil
 }
 
-// HomeChannelsNSFW reports, keyed by the names given, which channels their operators marked as
-// sensitive, using the account's own connection to the home network to find the shared
-// settings. Without a connected home network nothing is reported.
-func (m *Manager) HomeChannelsNSFW(owner string, channels []string) map[string]bool {
-	out := map[string]bool{}
+// ChannelClassification is what a channel's operators shared about it: its sensitivity and
+// its tags.
+type ChannelClassification struct {
+	NSFW bool
+	Tags []string
+}
+
+// HomeChannelsClassification reports, keyed by the names given, how their operators
+// classified the channels: marked as sensitive, and tagged. It uses the account's own
+// connection to the home network to find the shared settings. Without a connected home
+// network nothing is reported; unclassified channels are left out.
+func (m *Manager) HomeChannelsClassification(owner string, channels []string) map[string]ChannelClassification {
+	out := map[string]ChannelClassification{}
 	home := m.options.Home.ID
 	if home == "" {
 		return out
@@ -86,8 +96,8 @@ func (m *Manager) HomeChannelsNSFW(owner string, channels []string) map[string]b
 	}
 	w.mu.Unlock()
 	for channel, folded := range keys {
-		if v, ok := m.sharedChannel(network, folded); ok && v.NSFW {
-			out[channel] = true
+		if v, ok := m.sharedChannel(network, folded); ok && (v.NSFW || len(v.Tags) > 0) {
+			out[channel] = ChannelClassification{NSFW: v.NSFW, Tags: slices.Clone(v.Tags)}
 		}
 	}
 	return out

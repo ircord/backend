@@ -132,6 +132,9 @@ func (c *connection) membership(e girc.Event) {
 			if len(e.Params) > 2 {
 				v.Kicked.Reason = e.Last()
 			}
+			// A kick takes the channel out of server-wide views at once,
+			// before the roster sync clears Joined.
+			v.InServerViews = false
 			w.conversations[v.ID] = v
 			w.emit("conversation.updated", v)
 		}
@@ -356,18 +359,71 @@ func (c *connection) noteRosterEvent(client *girc.Client, e girc.Event) {
 		return // the library's own notifications, including UPDATE_STATE
 	}
 	s := c.scopeOf(client, e)
+	hidden := c.hiddenModeChange(client, e)
 	c.mu.Lock()
 	if c.rosterClient != client {
 		// A new attempt starts with an empty roster: refresh everything once so
 		// channels from the previous connection read as not joined until rejoined.
 		c.rosterClient = client
+		c.hiddenModes = map[string]string{}
 		s.all = true
+	}
+	if hidden != nil {
+		if c.hiddenModes == nil {
+			c.hiddenModes = map[string]string{}
+		}
+		hidden(c.hiddenModes)
 	}
 	c.rosterEvent = s
 	c.mu.Unlock()
 	if !rosterCommands[e.Command] && (s.all || len(s.users) > 0 || len(s.channels) > 0) {
 		c.syncRoster(client, s)
 	}
+}
+
+// hiddenModeChange returns how e changes the hidden channel modes this
+// connection has verified (see hiddenModes), or nil. It runs without c.mu; the
+// change runs with it. The IRC library's own channel mode state never drops a
+// removed mode, so these are tracked here:
+//   - the mode list (324) replaces a channel's state: its modes are now known;
+//   - a MODE change sets or clears letters of a known channel;
+//   - our own JOIN starts a new, unknown state until the mode list arrives.
+func (c *connection) hiddenModeChange(client *girc.Client, e girc.Event) func(map[string]string) {
+	letters := func(state, flags string) string {
+		add := true
+		for _, r := range flags {
+			switch {
+			case r == '+':
+				add = true
+			case r == '-':
+				add = false
+			case strings.ContainsRune(hiddenModes, r):
+				state = strings.ReplaceAll(state, string(r), "")
+				if add {
+					state += string(r)
+				}
+			}
+		}
+		b := []byte(state)
+		slices.Sort(b)
+		return string(b)
+	}
+	switch {
+	case e.Command == girc.RPL_CHANNELMODEIS && len(e.Params) > 2:
+		channel, flags := c.fold(e.Params[1]), e.Params[2]
+		return func(known map[string]string) { known[channel] = letters("", flags) }
+	case e.Command == "MODE" && len(e.Params) > 1 && girc.IsValidChannel(e.Params[0]):
+		channel, flags := c.fold(e.Params[0]), e.Params[1]
+		return func(known map[string]string) {
+			if state, ok := known[channel]; ok {
+				known[channel] = letters(state, flags)
+			}
+		}
+	case e.Command == "JOIN" && e.Source != nil && len(e.Params) > 0 && c.fold(e.Source.Name) == c.fold(client.GetNick()):
+		channel := c.fold(e.Params[0])
+		return func(known map[string]string) { delete(known, channel) }
+	}
+	return nil
 }
 
 // rosterUpdated refreshes what the latest event named after the library applied it.
@@ -498,6 +554,9 @@ func (c *connection) syncRoster(client *girc.Client, scope rosterScope) {
 		if len(modes) > 0 {
 			v.Modes = strings.TrimPrefix(modes[0], "+")
 		}
+		c.mu.Lock()
+		v.HiddenModes, v.ModesKnown = c.hiddenModes[c.foldUnlocked(channel.Name)]
+		c.mu.Unlock()
 		v.ModeParams = map[string]string{}
 		groups := strings.Split(w.networks[c.config.ID].ISupport["CHANMODES"], ",")
 		if len(groups) == 4 {
