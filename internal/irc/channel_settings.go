@@ -163,6 +163,9 @@ func (m *Manager) sharedChannel(network, channel string) (ChannelSettings, bool)
 		return ChannelSettings{}, false
 	}
 	if v, ok := m.shared[network+"\x00"+channel]; ok {
+		// A tag that left the list is never returned, even before a prune
+		// has rewritten the stored row.
+		v.Tags = channeltag.Normalize(v.Tags)
 		return v, true
 	}
 	return defaultChannelSettings(), true
@@ -315,6 +318,58 @@ func (m *Manager) SetChannelSettings(owner, conversation string, in ChannelSetti
 		return Conversation{}, ErrStorage
 	}
 	return clone(conv), nil
+}
+
+// PruneChannelTags removes tags that are no longer on the server's tag list
+// from every stored channel's settings, and sends the changed settings to the
+// channels' members. Call it after a tag leaves the list. It reads the stored
+// rows rather than the loaded values, so it also catches a row that an earlier,
+// interrupted prune left behind. The channel's "last changed by" stays as it
+// was, because no channel operator made the change.
+func (m *Manager) PruneChannelTags() error {
+	if m.options.Store == nil {
+		return nil
+	}
+	m.sharedMu.Lock()
+	if err := m.loadSharedChannels(); err != nil {
+		m.sharedMu.Unlock()
+		return ErrStorage
+	}
+	rows, err := m.options.Store.SharedChannels()
+	if err != nil {
+		m.sharedMu.Unlock()
+		return ErrStorage
+	}
+	type channelKey struct{ network, channel string }
+	changed := []channelKey{}
+	// A failed save stops the prune, but the rows rewritten before it are
+	// still sent to their members; a retry skips them as already clean.
+	var failed error
+	for _, row := range rows {
+		var stored struct {
+			Tags []string `json:"tags"`
+		}
+		if json.Unmarshal(row.Payload, &stored) != nil || !slices.ContainsFunc(stored.Tags, func(id string) bool { return !channeltag.Known(id) }) {
+			continue
+		}
+		value := defaultChannelSettings()
+		if json.Unmarshal(row.Payload, &value) != nil {
+			continue
+		}
+		value = normalChannelSettings(value)
+		raw, _ := json.Marshal(value)
+		if err := m.options.Store.SaveSharedChannel(row.Network, row.Channel, raw); err != nil {
+			failed = ErrStorage
+			break
+		}
+		m.shared[row.Network+"\x00"+row.Channel] = value
+		changed = append(changed, channelKey{row.Network, row.Channel})
+	}
+	m.sharedMu.Unlock()
+	for _, key := range changed {
+		m.publishChannelSettings(key.network, key.channel)
+	}
+	return failed
 }
 
 // publishChannelSettings delivers the current shared value to every workspace

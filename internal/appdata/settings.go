@@ -257,7 +257,8 @@ func (p ClientPreferences) Clean() ClientPreferences {
 	for view, v := range p.ContentViews {
 		tags := []string{}
 		for _, id := range v.ChannelTags {
-			if channeltag.ValidID(id) && !slices.Contains(tags, id) && len(tags) < channeltag.MaxPerChannel {
+			// A tag that left the server's list leaves the stored view too.
+			if channeltag.Known(id) && !slices.Contains(tags, id) && len(tags) < channeltag.MaxPerChannel {
 				tags = append(tags, id)
 			}
 		}

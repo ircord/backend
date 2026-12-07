@@ -5,6 +5,7 @@
 ### New
 
 - Once your app supports it, channel operators can tag their channel as news or gallery and choose whether it takes part in server-wide views. Secret, private, invite-only and keyed channels stay out unless their operators include them. Links and search can show only those channels, filter them by tag, and leave out NSFW channels.
+- Once your app supports it, server owners can add their own channel tags beside news and gallery, rename them, and remove them. Channel operators choose these tags like the built-in ones, and they work as filters. A removed tag disappears from every channel and every saved filter.
 
 ## v0.15.0 — 2026-12-02
 

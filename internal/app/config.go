@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 
 	"ircord/backend/internal/api"
 	"ircord/backend/internal/auth"
+	"ircord/backend/internal/channeltag"
 	"ircord/backend/internal/filehost"
 	"ircord/backend/internal/irc"
 	"ircord/backend/internal/linkmedia"
@@ -103,6 +105,23 @@ func savedE2EE(ctx context.Context, store *storage.Store, options *irc.Options) 
 		return err
 	}
 	options.E2EE = setting.Value == api.EncryptionExperimental
+	return nil
+}
+
+// savedChannelTags puts the channel tags that server owners added on the
+// server's tag list. A damaged stored list starts with what can be read and
+// logs a warning, so an operator can repair it before an owner's next tag
+// change removes the lost tags from channels.
+func savedChannelTags(ctx context.Context, store *storage.Store) error {
+	setting, err := store.ServerSetting(ctx, storage.SettingChannelTags)
+	if err != nil {
+		return err
+	}
+	tags, damage := channeltag.Decode(setting.Value)
+	if damage != nil {
+		slog.Warn("Channel tags that server owners added are damaged; some are not on the tag list", "setting", storage.SettingChannelTags, "error", damage)
+	}
+	channeltag.SetOwnerTags(tags)
 	return nil
 }
 
