@@ -317,6 +317,55 @@ func (m *Manager) SetChannelSettings(owner, conversation string, in ChannelSetti
 	return clone(conv), nil
 }
 
+// PruneChannelTags removes tags that are no longer on the server's tag list
+// from every stored channel's settings, and sends the changed settings to the
+// channels' members. Call it after a tag leaves the list. It reads the stored
+// rows rather than the loaded values, so it also catches a row that an earlier,
+// interrupted prune left behind. The channel's "last changed by" stays as it
+// was, because no channel operator made the change.
+func (m *Manager) PruneChannelTags() error {
+	if m.options.Store == nil {
+		return nil
+	}
+	m.sharedMu.Lock()
+	if err := m.loadSharedChannels(); err != nil {
+		m.sharedMu.Unlock()
+		return ErrStorage
+	}
+	rows, err := m.options.Store.SharedChannels()
+	if err != nil {
+		m.sharedMu.Unlock()
+		return ErrStorage
+	}
+	type channelKey struct{ network, channel string }
+	changed := []channelKey{}
+	for _, row := range rows {
+		var stored struct {
+			Tags []string `json:"tags"`
+		}
+		if json.Unmarshal(row.Payload, &stored) != nil || !slices.ContainsFunc(stored.Tags, func(id string) bool { return !channeltag.Known(id) }) {
+			continue
+		}
+		value := defaultChannelSettings()
+		if json.Unmarshal(row.Payload, &value) != nil {
+			continue
+		}
+		value = normalChannelSettings(value)
+		raw, _ := json.Marshal(value)
+		if err := m.options.Store.SaveSharedChannel(row.Network, row.Channel, raw); err != nil {
+			m.sharedMu.Unlock()
+			return ErrStorage
+		}
+		m.shared[row.Network+"\x00"+row.Channel] = value
+		changed = append(changed, channelKey{row.Network, row.Channel})
+	}
+	m.sharedMu.Unlock()
+	for _, key := range changed {
+		m.publishChannelSettings(key.network, key.channel)
+	}
+	return nil
+}
+
 // publishChannelSettings delivers the current shared value to every workspace
 // that retains the channel, through that account's own private event stream.
 // Former members receive an unchanged conversation to invalidate Links, never

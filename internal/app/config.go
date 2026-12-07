@@ -16,6 +16,7 @@ import (
 
 	"ircord/backend/internal/api"
 	"ircord/backend/internal/auth"
+	"ircord/backend/internal/channeltag"
 	"ircord/backend/internal/filehost"
 	"ircord/backend/internal/irc"
 	"ircord/backend/internal/linkmedia"
@@ -103,6 +104,17 @@ func savedE2EE(ctx context.Context, store *storage.Store, options *irc.Options) 
 		return err
 	}
 	options.E2EE = setting.Value == api.EncryptionExperimental
+	return nil
+}
+
+// savedChannelTags puts the channel tags that server owners added on the
+// server's tag list.
+func savedChannelTags(ctx context.Context, store *storage.Store) error {
+	setting, err := store.ServerSetting(ctx, storage.SettingChannelTags)
+	if err != nil {
+		return err
+	}
+	channeltag.SetOwnerTags(channeltag.Decode(setting.Value))
 	return nil
 }
 

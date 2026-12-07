@@ -131,8 +131,27 @@ func joinedChannelTags(conv Conversation) []string {
 // channels that carry it.
 type ChannelTagUse struct {
 	ID              string   `json:"id" pattern:"^[a-z0-9][a-z0-9-]{0,23}$" doc:"Stable tag ID. Clients translate the names of built-in tags."`
-	BuiltIn         bool     `json:"builtIn" doc:"The tag ships with IRCord and has a fixed meaning."`
+	Name            string   `json:"name,omitempty" maxLength:"32" doc:"The name a server owner gave the tag. Built-in tags have none; clients translate them by ID."`
+	BuiltIn         bool     `json:"builtIn" doc:"The tag ships with IRCord and has a fixed meaning. Tags that server owners add only filter."`
 	ConversationIDs []string `json:"conversationIds" nullable:"false" doc:"Your joined channels with this tag. Channels you are not in are never listed."`
+}
+
+// ChannelTagCounts returns, for each tag on the server's list, how many
+// stored channels carry it, across every network and account. Server owners
+// see the counts before they remove a tag.
+func (m *Manager) ChannelTagCounts() (map[string]int, error) {
+	m.sharedMu.Lock()
+	defer m.sharedMu.Unlock()
+	if err := m.loadSharedChannels(); err != nil {
+		return nil, ErrStorage
+	}
+	counts := map[string]int{}
+	for _, v := range m.shared {
+		for _, id := range channeltag.Normalize(v.Tags) {
+			counts[id]++
+		}
+	}
+	return counts, nil
 }
 
 // ChannelTags returns the server's tag list and, for each tag, the account's
@@ -147,7 +166,7 @@ func (m *Manager) ChannelTags(owner string) ([]ChannelTagUse, error) {
 		return nil, ErrNotFound
 	}
 	for _, tag := range list {
-		use := ChannelTagUse{ID: tag.ID, BuiltIn: tag.BuiltIn, ConversationIDs: []string{}}
+		use := ChannelTagUse{ID: tag.ID, Name: tag.Name, BuiltIn: tag.BuiltIn, ConversationIDs: []string{}}
 		for id, conv := range w.conversations {
 			if slices.Contains(joinedChannelTags(conv), tag.ID) && m.partyAccess(owner, id) == nil {
 				use.ConversationIDs = append(use.ConversationIDs, id)

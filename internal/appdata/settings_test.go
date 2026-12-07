@@ -6,13 +6,21 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"ircord/backend/internal/channeltag"
 )
 
 // Stored view filters are bounded: valid view names only, at most 20 views,
-// and at most 8 distinct, well-formed tag IDs per view, never null.
+// and at most 8 distinct tag IDs from the server's list per view, never null.
 func TestContentViewsClean(t *testing.T) {
+	owner := []channeltag.Tag{}
+	for _, id := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		owner = append(owner, channeltag.Tag{ID: id, Name: "Tag " + id})
+	}
+	channeltag.SetOwnerTags(owner)
+	t.Cleanup(func() { channeltag.SetOwnerTags(nil) })
 	views := map[string]ContentView{
-		"links":     {ChannelTags: []string{"news", "nsfw", "NSFW", "news", "gallery", "nsfw-gallery", "a", "b", "c", "d", "e", "f", "g"}, IncludeNSFW: true},
+		"links":     {ChannelTags: []string{"news", "nsfw", "NSFW", "news", "removed", "gallery", "nsfw-gallery", "a", "b", "c", "d", "e", "f", "g"}, IncludeNSFW: true},
 		"gallery":   {},
 		"bad name!": {ChannelTags: []string{"news"}},
 		"":          {},
@@ -45,6 +53,11 @@ func TestContentViewsClean(t *testing.T) {
 	gallery, ok := clean["gallery"]
 	if !ok || gallery.ChannelTags == nil || len(gallery.ChannelTags) != 0 || gallery.IncludeNSFW {
 		t.Fatalf("gallery view = %+v", gallery)
+	}
+	// Removing an owner tag drops it from stored views when they are read.
+	channeltag.SetOwnerTags(owner[1:])
+	if got := (ClientPreferences{ContentViews: map[string]ContentView{"news": {ChannelTags: []string{"a", "b", "news"}}}}).Clean().ContentViews["news"].ChannelTags; !slices.Equal(got, []string{"b", "news"}) {
+		t.Fatalf("after removing a, view tags = %q", got)
 	}
 	raw, _ := json.Marshal(ClientPreferences{}.Clean())
 	if !strings.Contains(string(raw), `"contentViews":{}`) {

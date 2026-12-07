@@ -73,6 +73,9 @@ func Run(ctx context.Context) error {
 	if err := savedE2EE(ctx, store, &ircOptions); err != nil {
 		return err
 	}
+	if err := savedChannelTags(ctx, store); err != nil {
+		return err
+	}
 	publicURL, blob := cfg.publicURL, cfg.blob
 	files, err := filehost.New(filehost.Options{Store: store, Blob: blob, AvatarBlob: filehost.Local{Root: filepath.Join(dataDir, "avatars")}, PublicURL: strings.TrimRight(publicURL.String(), "/"), Client: irc.HTTPClientTimeout(ircOptions.AllowPrivate, irc.UploadTimeout), TrustedHosts: strings.Split(os.Getenv("IRCORD_FILEHOST_TRUSTED_HOSTS"), ","), QuotaBytes: cfg.uploads.quotaBytes, QuotaFiles: cfg.uploads.quotaFiles})
 	if err != nil {

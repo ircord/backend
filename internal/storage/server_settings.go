@@ -18,6 +18,10 @@ type ServerSetting struct {
 // SettingEncryption is the end-to-end encryption mode: "off" or "experimental".
 const SettingEncryption = "encryption"
 
+// SettingChannelTags is the JSON list of channel tags that server owners
+// added, beside the built-in ones.
+const SettingChannelTags = "channel-tags"
+
 // ServerSetting reads a server-wide setting; a setting that was never saved
 // returns the zero value.
 func (s *Store) ServerSetting(ctx context.Context, name string) (ServerSetting, error) {
