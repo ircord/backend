@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 	"net/url"
@@ -108,13 +109,19 @@ func savedE2EE(ctx context.Context, store *storage.Store, options *irc.Options) 
 }
 
 // savedChannelTags puts the channel tags that server owners added on the
-// server's tag list.
+// server's tag list. A damaged stored list starts with what can be read and
+// logs a warning, so an operator can repair it before an owner's next tag
+// change removes the lost tags from channels.
 func savedChannelTags(ctx context.Context, store *storage.Store) error {
 	setting, err := store.ServerSetting(ctx, storage.SettingChannelTags)
 	if err != nil {
 		return err
 	}
-	channeltag.SetOwnerTags(channeltag.Decode(setting.Value))
+	tags, damage := channeltag.Decode(setting.Value)
+	if damage != nil {
+		slog.Warn("Channel tags that server owners added are damaged; some are not on the tag list", "setting", storage.SettingChannelTags, "error", damage)
+	}
+	channeltag.SetOwnerTags(tags)
 	return nil
 }
 

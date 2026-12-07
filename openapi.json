@@ -281,7 +281,7 @@
             "type": "string"
           },
           "name": {
-            "description": "The name people see. Unique among owner tags, ignoring case.",
+            "description": "The name people see: visible characters, unique among owner tags ignoring case, and not news, gallery, nsfw, sfw, all or none.",
             "maxLength": 32,
             "minLength": 1,
             "type": "string"
@@ -306,7 +306,7 @@
             "type": "string"
           },
           "name": {
-            "description": "The name people see. Unique among owner tags, ignoring case.",
+            "description": "The name people see: visible characters, unique among owner tags ignoring case, and not news, gallery, nsfw, sfw, all or none.",
             "maxLength": 32,
             "minLength": 1,
             "type": "string"

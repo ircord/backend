@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
+	"ircord/backend/internal/auth"
 	"ircord/backend/internal/channeltag"
 	"ircord/backend/internal/storage"
 )
@@ -32,12 +33,12 @@ type AdminChannelTags struct {
 // AdminChannelTagCreate adds an owner tag.
 type AdminChannelTagCreate struct {
 	ID   string `json:"id" minLength:"1" maxLength:"24" pattern:"^[a-z0-9][a-z0-9-]{0,23}$" doc:"Lowercase letters, digits and hyphens, starting with a letter or digit. The IDs nsfw, sfw, all, none and those that start with nsfw- are reserved. The ID can't change later."`
-	Name string `json:"name" minLength:"1" maxLength:"32" doc:"The name people see. Unique among owner tags, ignoring case."`
+	Name string `json:"name" minLength:"1" maxLength:"32" doc:"The name people see: visible characters, unique among owner tags ignoring case, and not news, gallery, nsfw, sfw, all or none."`
 }
 
 // AdminChannelTagRename gives an owner tag a new name.
 type AdminChannelTagRename struct {
-	Name string `json:"name" minLength:"1" maxLength:"32" doc:"The name people see. Unique among owner tags, ignoring case."`
+	Name string `json:"name" minLength:"1" maxLength:"32" doc:"The name people see: visible characters, unique among owner tags ignoring case, and not news, gallery, nsfw, sfw, all or none."`
 }
 
 type adminChannelTagPath struct {
@@ -56,21 +57,26 @@ func (s *Server) adminChannelTags() (*Output[AdminChannelTags], error) {
 	return result(out, nil)
 }
 
-// channelTagError turns a refused tag change into a response.
-func channelTagError(err error) error {
+// channelTagError audits a tag change that did not happen and turns it into a
+// response. A broken rule is "refused"; a storage failure is "failed", as for
+// other owner actions.
+func (s *Server) channelTagError(actor auth.Principal, action, id string, err error) error {
 	var invalid channeltag.Invalid
+	outcome, response := "refused", error(nil)
 	switch {
 	case errors.As(err, &invalid):
-		return huma.Error422UnprocessableEntity(invalid.Error())
+		response = huma.Error422UnprocessableEntity(invalid.Error())
 	case errors.Is(err, channeltag.ErrExists):
-		return problem(http.StatusConflict, "This server already has a tag with this ID.", problemResourceConflict)
+		response = problem(http.StatusConflict, "This server already has a tag with this ID.", problemResourceConflict)
 	case errors.Is(err, channeltag.ErrBuiltIn):
-		return problem(http.StatusConflict, "Built-in tags can't be renamed or removed.", problemResourceConflict)
+		response = problem(http.StatusConflict, "Built-in tags can't be renamed or removed.", problemResourceConflict)
 	case errors.Is(err, channeltag.ErrUnknown):
-		return huma.Error404NotFound("This server has no owner tag with this ID.")
+		response = huma.Error404NotFound("This server has no owner tag with this ID.")
 	default:
-		return huma.Error503ServiceUnavailable("The tag list couldn't be saved.")
+		outcome, response = "failed", huma.Error503ServiceUnavailable("The tag list couldn't be saved.")
 	}
+	s.audit(actor, action, id, "", outcome)
+	return response
 }
 
 func (s *Server) registerChannelTagAdministration() {
@@ -90,11 +96,11 @@ func (s *Server) registerChannelTagAdministration() {
 		// A channel that an interrupted removal left with this ID must not
 		// get the new tag.
 		if err = s.Manager.PruneChannelTags(); err != nil {
+			s.audit(actor, "channel-tag-add", in.Body.ID, "", "failed")
 			return nil, huma.Error503ServiceUnavailable("Channel settings are unavailable.")
 		}
 		if _, err = channeltag.Add(in.Body.ID, in.Body.Name, s.saveChannelTags(ctx, actor.Account.Username)); err != nil {
-			s.audit(actor, "channel-tag-add", in.Body.ID, "", "refused")
-			return nil, channelTagError(err)
+			return nil, s.channelTagError(actor, "channel-tag-add", in.Body.ID, err)
 		}
 		s.audit(actor, "channel-tag-add", in.Body.ID, "", "added")
 		return s.adminChannelTags()
@@ -109,8 +115,7 @@ func (s *Server) registerChannelTagAdministration() {
 			return nil, err
 		}
 		if _, err = channeltag.Rename(in.ID, in.Body.Name, s.saveChannelTags(ctx, actor.Account.Username)); err != nil {
-			s.audit(actor, "channel-tag-rename", in.ID, "", "refused")
-			return nil, channelTagError(err)
+			return nil, s.channelTagError(actor, "channel-tag-rename", in.ID, err)
 		}
 		s.audit(actor, "channel-tag-rename", in.ID, "", "renamed")
 		return s.adminChannelTags()
@@ -122,11 +127,10 @@ func (s *Server) registerChannelTagAdministration() {
 			return nil, err
 		}
 		if _, err = channeltag.Remove(in.ID, s.saveChannelTags(ctx, actor.Account.Username)); err != nil {
-			s.audit(actor, "channel-tag-remove", in.ID, "", "refused")
-			return nil, channelTagError(err)
+			return nil, s.channelTagError(actor, "channel-tag-remove", in.ID, err)
 		}
 		if err = s.Manager.PruneChannelTags(); err != nil {
-			s.audit(actor, "channel-tag-remove", in.ID, "", "removed; channels not yet updated")
+			s.audit(actor, "channel-tag-remove", in.ID, "", "failed: off the list, some channels not yet updated")
 			return nil, huma.Error503ServiceUnavailable("The tag is off the list, but some channels still have it. Remove it again to finish.")
 		}
 		s.audit(actor, "channel-tag-remove", in.ID, "", "removed")

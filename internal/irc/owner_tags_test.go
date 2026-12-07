@@ -47,6 +47,18 @@ func TestOwnerTagUseAndRemoval(t *testing.T) {
 	if _, err = channeltag.Remove("food", save); err != nil {
 		t.Fatal(err)
 	}
+	// Before the prune rewrites the row, counts and readers of the shared
+	// settings already leave the removed tag out.
+	if counts, err := f.m.ChannelTagCounts(); err != nil || counts["food"] != 0 || counts["news"] != 1 {
+		t.Fatalf("counts before the prune: %v, %v", counts, err)
+	}
+	stored, err := f.store.SharedChannels()
+	if err != nil || len(stored) != 1 {
+		t.Fatal(stored, err)
+	}
+	if v, ok := f.m.sharedChannel(stored[0].Network, stored[0].Channel); !ok || !slices.Equal(v.Tags, []string{"news"}) {
+		t.Fatalf("shared settings before the prune: %+v, %v", v, ok)
+	}
 	if err = f.m.PruneChannelTags(); err != nil {
 		t.Fatal(err)
 	}
@@ -90,6 +102,58 @@ func TestOwnerTagUseAndRemoval(t *testing.T) {
 		if conv.ID == op.ID && !slices.Equal(conv.ChannelSettings.Tags, []string{"news"}) {
 			t.Fatalf("alice's channel tags after re-adding: %q", conv.ChannelSettings.Tags)
 		}
+	}
+}
+
+// A prune that fails partway still sends members the rows it rewrote, and a
+// retry finishes the rest, so no conversation keeps the removed tag.
+func TestFailedPrunePublishesRewrittenRows(t *testing.T) {
+	t.Cleanup(func() { channeltag.SetOwnerTags(nil) })
+	save := func(string) error { return nil }
+	if _, err := channeltag.Add("food", "Food", save); err != nil {
+		t.Fatal(err)
+	}
+	f := newInboxFixture(t)
+	food := []string{"food", "news"}
+	members := map[string]string{}
+	for _, channel := range []string{"#one", "#two"} {
+		op := tagChannel(t, f.m, "alice", "a", channel, "@", "nt", true)
+		members[channel] = tagChannel(t, f.m, "bob", "b", channel, "", "nt", true).ID
+		if _, err := f.m.SetChannelSettings("alice", op.ID, ChannelSettingsInput{Tags: &food}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := channeltag.Remove("food", save); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.DB.Exec(`CREATE TRIGGER fail_two BEFORE UPDATE ON channel_settings WHEN NEW.channel = '#two' BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	bobTags := func() map[string][]string {
+		out := map[string][]string{}
+		for _, conv := range f.m.Snapshot("bob").Conversations {
+			for channel, id := range members {
+				if conv.ID == id {
+					out[channel] = conv.ChannelSettings.Tags
+				}
+			}
+		}
+		return out
+	}
+	if err := f.m.PruneChannelTags(); err == nil {
+		t.Fatal("prune with a failing save reported success")
+	}
+	if got := bobTags(); !slices.Equal(got["#one"], []string{"news"}) {
+		t.Fatalf("rewritten #one not sent to its member: %v", got)
+	}
+	if _, err := f.store.DB.Exec(`DROP TRIGGER fail_two`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.m.PruneChannelTags(); err != nil {
+		t.Fatal(err)
+	}
+	if got := bobTags(); !slices.Equal(got["#one"], []string{"news"}) || !slices.Equal(got["#two"], []string{"news"}) {
+		t.Fatalf("member's tags after the retry: %v", got)
 	}
 }
 

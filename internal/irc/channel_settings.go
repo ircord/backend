@@ -163,6 +163,9 @@ func (m *Manager) sharedChannel(network, channel string) (ChannelSettings, bool)
 		return ChannelSettings{}, false
 	}
 	if v, ok := m.shared[network+"\x00"+channel]; ok {
+		// A tag that left the list is never returned, even before a prune
+		// has rewritten the stored row.
+		v.Tags = channeltag.Normalize(v.Tags)
 		return v, true
 	}
 	return defaultChannelSettings(), true
@@ -339,6 +342,9 @@ func (m *Manager) PruneChannelTags() error {
 	}
 	type channelKey struct{ network, channel string }
 	changed := []channelKey{}
+	// A failed save stops the prune, but the rows rewritten before it are
+	// still sent to their members; a retry skips them as already clean.
+	var failed error
 	for _, row := range rows {
 		var stored struct {
 			Tags []string `json:"tags"`
@@ -353,8 +359,8 @@ func (m *Manager) PruneChannelTags() error {
 		value = normalChannelSettings(value)
 		raw, _ := json.Marshal(value)
 		if err := m.options.Store.SaveSharedChannel(row.Network, row.Channel, raw); err != nil {
-			m.sharedMu.Unlock()
-			return ErrStorage
+			failed = ErrStorage
+			break
 		}
 		m.shared[row.Network+"\x00"+row.Channel] = value
 		changed = append(changed, channelKey{row.Network, row.Channel})
@@ -363,7 +369,7 @@ func (m *Manager) PruneChannelTags() error {
 	for _, key := range changed {
 		m.publishChannelSettings(key.network, key.channel)
 	}
-	return nil
+	return failed
 }
 
 // publishChannelSettings delivers the current shared value to every workspace

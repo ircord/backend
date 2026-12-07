@@ -10,6 +10,7 @@ package channeltag
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -142,23 +143,34 @@ type Invalid string
 func (e Invalid) Error() string { return string(e) }
 
 // CleanName trims a display name and checks it: 1 to MaxNameLength
-// characters and no control characters. It returns the trimmed name, or an
-// Invalid error.
+// characters, at least one visible character, and no control or format
+// characters such as zero-width spaces or direction overrides. A name cannot
+// read as a built-in tag or a reserved word, for example "News" or "NSFW",
+// for the same reason that those IDs are reserved. It returns the trimmed
+// name, or an Invalid error.
 func CleanName(name string) (string, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || utf8.RuneCountInString(name) > MaxNameLength || strings.ContainsFunc(name, unicode.IsControl) {
-		return "", Invalid("Give the tag a name of 1 to 32 characters.")
+	if name == "" || utf8.RuneCountInString(name) > MaxNameLength || !strings.ContainsFunc(name, func(r rune) bool { return unicode.IsGraphic(r) && !unicode.IsSpace(r) }) ||
+		strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
+		return "", Invalid("Give the tag a name of 1 to 32 visible characters.")
+	}
+	if IsBuiltIn(strings.ToLower(name)) || slices.Contains(reserved, strings.ToLower(name)) {
+		return "", Invalid("This name belongs to a built-in tag or setting. Choose another name.")
 	}
 	return name, nil
 }
 
 // Decode reads a stored owner tag list. Entries that break a rule, repeat an
 // ID or a name, or exceed MaxOwnerTags are dropped, so a damaged value never
-// puts an invalid tag on the list. An empty value is an empty list.
-func Decode(raw string) []Tag {
+// puts an invalid tag on the list. An empty value is an empty list. The error
+// reports a value that is not a list, or entries that were dropped; the
+// returned list is usable either way.
+func Decode(raw string) ([]Tag, error) {
 	var stored []Tag
 	if raw != "" {
-		_ = json.Unmarshal([]byte(raw), &stored)
+		if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+			return []Tag{}, fmt.Errorf("the stored channel tag list is not valid JSON: %w", err)
+		}
 	}
 	out := []Tag{}
 	for _, t := range stored {
@@ -170,7 +182,10 @@ func Decode(raw string) []Tag {
 		}
 		out = append(out, Tag{ID: t.ID, Name: name})
 	}
-	return out
+	if dropped := len(stored) - len(out); dropped > 0 {
+		return out, fmt.Errorf("dropped %d invalid entries from the stored channel tag list", dropped)
+	}
+	return out, nil
 }
 
 // Encode is the stored form of an owner tag list.
@@ -187,7 +202,8 @@ func Encode(tags []Tag) string {
 func SetOwnerTags(tags []Tag) {
 	edit.Lock()
 	defer edit.Unlock()
-	set(Decode(Encode(tags)))
+	clean, _ := Decode(Encode(tags))
+	set(clean)
 }
 
 func set(tags []Tag) {

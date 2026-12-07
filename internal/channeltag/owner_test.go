@@ -36,6 +36,10 @@ func TestOwnerTagRules(t *testing.T) {
 	for _, tc := range []struct{ id, name string }{
 		{"Food", "x"}, {"nsfw", "x"}, {"nsfw-art", "x"}, {"all", "x"}, {"none", "x"}, {"sfw", "x"}, {"-art", "x"}, {strings.Repeat("a", 25), "x"},
 		{"art", ""}, {"art", "   "}, {"art", strings.Repeat("ä", 33)}, {"art", "bad\nname"}, {"art", "FOOD"},
+		// Invisible names and direction overrides.
+		{"art", "​"}, {"art", "⁣"}, {"art", "­"}, {"art", "\U000E0001"}, {"art", "a‮b"}, {"art", "⁦news"},
+		// Names that read as a built-in tag or a reserved word.
+		{"art", "News"}, {"art", " gallery "}, {"art", "NSFW"}, {"art", "sfw"}, {"art", "All"}, {"art", "none"},
 	} {
 		if _, err := Add(tc.id, tc.name, save); !errors.As(err, &invalid) {
 			t.Errorf("Add(%q, %q) = %v, want a rule sentence", tc.id, tc.name, err)
@@ -99,16 +103,37 @@ func TestOwnerTagLimit(t *testing.T) {
 	}
 }
 
-// A damaged stored value never puts an invalid tag on the list.
+// A damaged stored value never puts an invalid tag on the list, and Decode
+// reports the damage.
 func TestDecodeDropsDamagedEntries(t *testing.T) {
-	got := Decode(`[{"id":"food","name":"Food"},{"id":"food","name":"Again"},{"id":"news","name":"News"},{"id":"nsfw","name":"x"},{"id":"art","name":""},{"id":"fun","name":"FOOD"},{"id":"pets","name":" Pets "}]`)
-	if want := []Tag{{ID: "food", Name: "Food"}, {ID: "pets", Name: "Pets"}}; !slices.Equal(got, want) {
-		t.Fatalf("decode = %+v, want %+v", got, want)
+	got, err := Decode(`[{"id":"food","name":"Food"},{"id":"food","name":"Again"},{"id":"news","name":"News"},{"id":"nsfw","name":"x"},{"id":"art","name":""},{"id":"fun","name":"FOOD"},{"id":"pets","name":" Pets "}]`)
+	if want := []Tag{{ID: "food", Name: "Food"}, {ID: "pets", Name: "Pets"}}; !slices.Equal(got, want) || err == nil || !strings.Contains(err.Error(), "5") {
+		t.Fatalf("decode = %+v, %v, want %+v and 5 dropped", got, err, want)
 	}
-	if got := Decode("not json"); got == nil || len(got) != 0 {
-		t.Fatalf("decode of junk = %#v", got)
+	if got, err := Decode("not json"); got == nil || len(got) != 0 || err == nil {
+		t.Fatalf("decode of junk = %#v, %v", got, err)
 	}
-	if got := Decode(""); got == nil || len(got) != 0 {
-		t.Fatalf("decode of nothing = %#v", got)
+	if got, err := Decode(""); got == nil || len(got) != 0 || err != nil {
+		t.Fatalf("decode of nothing = %#v, %v", got, err)
+	}
+	if got, err := Decode(`[{"id":"food","name":"Food"}]`); len(got) != 1 || err != nil {
+		t.Fatalf("decode of a valid list = %#v, %v", got, err)
+	}
+	// At most MaxOwnerTags entries are kept.
+	many := []Tag{}
+	for i := range MaxOwnerTags + 1 {
+		many = append(many, Tag{ID: "t" + strconv.Itoa(i), Name: "Tag " + strconv.Itoa(i)})
+	}
+	if got, err := Decode(Encode(many)); len(got) != MaxOwnerTags || err == nil {
+		t.Fatalf("decode of %d entries kept %d, %v", len(many), len(got), err)
+	}
+}
+
+// SetOwnerTags checks each entry as it would a stored one.
+func TestSetOwnerTagsChecksEntries(t *testing.T) {
+	t.Cleanup(func() { SetOwnerTags(nil) })
+	SetOwnerTags([]Tag{{ID: "news", Name: "Headlines"}, {ID: "nsfw", Name: "Adult"}, {ID: "food", Name: "Food"}})
+	if got := OwnerTags(); !slices.Equal(got, []Tag{{ID: "food", Name: "Food"}}) || Known("nsfw") {
+		t.Fatalf("owner tags = %+v", got)
 	}
 }
