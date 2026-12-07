@@ -2,13 +2,127 @@ package api
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/danielgtaylor/huma/v2"
+	"ircord/backend/internal/admin"
 	"ircord/backend/internal/channeltag"
 	"ircord/backend/internal/irc"
 	"ircord/backend/internal/storage"
 )
+
+// The operator manages the same tag list with the admin bearer token. The
+// routes share the owner routes' rules and storage; the operator audit log
+// records each change, and the saved list names the operator.
+func TestOperatorManagesChannelTags(t *testing.T) {
+	t.Cleanup(func() { channeltag.SetOwnerTags(nil) })
+	base, _, store, sessions := authenticatedApp(t, func(options *irc.Options) {
+		if err := options.Store.SaveSharedChannel("irc.example.test:6697/example", "#kitchen", []byte(`{"tags":["news"]}`)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	token := strings.Repeat("ab", 32)
+	verifier, _ := admin.NewVerifier(token)
+	app := New(base.Manager, Options{Store: store, Auth: sessions, Files: base.options.Files, Admin: verifier})
+	server := httptest.NewServer(app.Handler)
+	defer server.Close()
+	operator := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		r.Header.Set("Authorization", "Bearer "+token)
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	ownerClient := cookieClient()
+	owner := register(t, ownerClient, server.URL)
+	if err := store.GrantOwner(owner.Account.ID, storage.OwnerFromOperator, "operator"); err != nil {
+		t.Fatal(err)
+	}
+	operatorBase := server.URL + admin.Prefix + "/channel-tags"
+	add := map[string]string{"id": "food", "name": "Food"}
+
+	// The admin routes take only the bearer token, not an owner's session.
+	request(t, http.DefaultClient, "GET", operatorBase, nil, 401)
+	request(t, ownerClient, "POST", operatorBase, add, 401)
+	request(t, ownerClient, "DELETE", operatorBase+"/news", nil, 401)
+
+	list := func(raw []byte) AdminChannelTags {
+		t.Helper()
+		var out AdminChannelTags
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := list(request(t, operator, "GET", operatorBase, nil, 200)); len(got.Tags) != 2 || got.Tags[0].ID != "news" || got.Tags[0].Channels != 1 || got.MaxOwner != channeltag.MaxOwnerTags {
+		t.Fatalf("operator tag list: %+v", got)
+	}
+	created := list(request(t, operator, "POST", operatorBase, add, 201))
+	if len(created.Tags) != 3 || created.Tags[2].ID != "food" || created.Tags[2].Name != "Food" {
+		t.Fatalf("after adding food: %+v", created.Tags)
+	}
+	if saved, err := store.ServerSetting(t.Context(), storage.SettingChannelTags); err != nil || saved.Value != `[{"id":"food","name":"Food"}]` || saved.UpdatedBy != "operator" {
+		t.Fatalf("saved list: %+v, %v", saved, err)
+	}
+	// Owners see the operator's tag in their own list.
+	if got := list(request(t, ownerClient, "GET", server.URL+administrationPrefix+"/channel-tags", nil, 200)); len(got.Tags) != 3 || got.Tags[2].ID != "food" {
+		t.Fatalf("owner tag list: %+v", got.Tags)
+	}
+
+	// The owner routes' rules and statuses apply.
+	request(t, operator, "POST", operatorBase, add, 409)
+	request(t, operator, "POST", operatorBase, map[string]string{"id": "nsfw-art", "name": "Art"}, 422)
+	request(t, operator, "PATCH", operatorBase+"/news", map[string]string{"name": "Headlines"}, 409)
+	request(t, operator, "PATCH", operatorBase+"/drinks", map[string]string{"name": "Drinks"}, 404)
+	if renamed := list(request(t, operator, "PATCH", operatorBase+"/food", map[string]string{"name": "Cooking"}, 200)); renamed.Tags[2].Name != "Cooking" {
+		t.Fatalf("after renaming: %+v", renamed.Tags)
+	}
+	if err := store.SaveSharedChannel("irc.example.test:6697/example", "#kitchen", []byte(`{"tags":["food","news"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	request(t, operator, "DELETE", operatorBase+"/gallery", nil, 409)
+	if removed := list(request(t, operator, "DELETE", operatorBase+"/food", nil, 200)); len(removed.Tags) != 2 {
+		t.Fatalf("after removing: %+v", removed.Tags)
+	}
+	if rows, err := store.SharedChannels(); err != nil || len(rows) != 1 || strings.Contains(string(rows[0].Payload), "food") {
+		t.Fatalf("stored channel after removal: %+v, %v", rows, err)
+	}
+
+	// The operator audit log has each change, as for other admin routes; the
+	// owner audit log has none.
+	events, err := store.AdminEvents(20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for i := len(events) - 1; i >= 0; i-- {
+		if strings.HasPrefix(events[i].Action, "channel-tag-") {
+			got = append(got, events[i].Action+" "+events[i].Target+" "+events[i].Outcome)
+		}
+	}
+	want := []string{"channel-tag-add food added", "channel-tag-add food refused", "channel-tag-add nsfw-art refused", "channel-tag-rename news refused", "channel-tag-rename drinks refused", "channel-tag-rename food renamed", "channel-tag-remove gallery refused", "channel-tag-remove food removed"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("operator audit:\n%s", strings.Join(got, "\n"))
+	}
+	if owned, err := store.OwnerEvents(t.Context(), 20); err != nil || len(owned) != 0 {
+		t.Fatalf("owner audit: %+v, %v", owned, err)
+	}
+
+	// The contract lists the admin twins under Administration with the bearer scheme.
+	spec := app.API.OpenAPI()
+	for path, methods := range map[string][]string{admin.Prefix + "/channel-tags": {"GET", "POST"}, admin.Prefix + "/channel-tags/{id}": {"PATCH", "DELETE"}} {
+		item := spec.Paths[path]
+		if item == nil {
+			t.Fatalf("no %s in the contract", path)
+		}
+		for _, method := range methods {
+			operation := map[string]*huma.Operation{"GET": item.Get, "POST": item.Post, "PATCH": item.Patch, "DELETE": item.Delete}[method]
+			if operation == nil || len(operation.Tags) != 1 || operation.Tags[0] != "Administration" || len(operation.Security) != 1 || operation.Security[0]["adminBearer"] == nil {
+				t.Fatalf("%s %s contract: %+v", method, path, operation)
+			}
+		}
+	}
+}
 
 // Only server owners change the tag list. An owner tag appears in the public
 // tag list with its name; removing it takes it off the list and off every
