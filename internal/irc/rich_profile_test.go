@@ -196,15 +196,30 @@ func TestRichProfileExpiryRetriesStorageFailure(t *testing.T) {
 
 func TestRichProfileExpiryShutdownAndOwnerRemoval(t *testing.T) {
 	m, store := storedProfileNetworks(t, false)
-	expires := time.Now().Add(150 * time.Millisecond).UTC().Format(time.RFC3339Nano)
+	// The deadline must not pass before removal, however slow the setup is.
+	expires := time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)
 	if _, err := m.ApplyProfilePatch("alice", "one", ProfilePatch{StatusText: profileName("keep"), StatusExpiresAt: &expires}, nil); err != nil {
 		t.Fatal(err)
 	}
+	w := m.space("alice")
 	if err := m.DropOwner("alice"); err != nil {
 		t.Fatal(err)
 	}
-	// Leave the manager running past the old deadline to test deletion fencing.
-	time.Sleep(200 * time.Millisecond)
+	// Move the deadline into the past only after removal, then let the expiry
+	// worker finish a full pass to test deletion fencing. The wake channel holds
+	// one signal: the third send returns only after the worker has taken the
+	// second, so the pass started by the first wake has finished.
+	w.mu.Lock()
+	n := w.networks["one"]
+	profile := *n.Profile
+	past := time.Now().Add(-time.Second)
+	profile.StatusExpiresAt = &past
+	n.Profile = &profile
+	w.networks["one"] = n
+	w.mu.Unlock()
+	for range 3 {
+		m.profileExpiryWake <- struct{}{}
+	}
 	done := make(chan struct{})
 	go func() { m.Close(); close(done) }()
 	select {
