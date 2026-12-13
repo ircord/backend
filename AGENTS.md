@@ -87,6 +87,10 @@ Run the relevant local checks from [README.md](README.md). Add meaningful
 regression tests for behavior changes. After UI changes, verify behavior in a
 browser.
 
+When updating Go modules, keep `modernc.org/libc` at the version required by the
+`modernc.org/sqlite` release in `go.mod`, even if another module or `go get -u`
+asks for a newer one.
+
 Use disposable identities and private test channels. Without coordination, do
 not send test messages to users. Without coordination, do not run load tests
 against shared infrastructure.
