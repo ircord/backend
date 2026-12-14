@@ -107,6 +107,25 @@ func TestVoiceAdmissionAndRevocation(t *testing.T) {
 	if got := request(credential.Token, app.String()); got != http.StatusOK {
 		t.Fatalf("expected the active room credential to work, got %d", got)
 	}
+	for _, desktop := range []string{"tauri://localhost", "http://tauri.localhost"} {
+		for _, token := range []string{"", "not-a-token", credential.Token + "x"} {
+			if got := request(token, desktop); got != http.StatusForbidden {
+				t.Fatalf("expected %s without a valid credential to be rejected, got %d", desktop, got)
+			}
+		}
+		r := httptest.NewRequest(http.MethodGet, "/voice/rtc/v1/validate?access_token="+url.QueryEscape(credential.Token), nil)
+		r.Header.Set("Origin", desktop)
+		w := httptest.NewRecorder()
+		service.Signal(w, r)
+		if w.Code != http.StatusOK || w.Header().Get("Access-Control-Allow-Origin") != desktop {
+			t.Fatalf("expected the desktop app with a valid credential to signal, got %d %q", w.Code, w.Header().Get("Access-Control-Allow-Origin"))
+		}
+	}
+	for _, other := range []string{"tauri://evil", "https://tauri.localhost", "http://tauri.localhost:8080", "null"} {
+		if got := request(credential.Token, other); got != http.StatusForbidden {
+			t.Fatalf("expected %s to stay rejected, got %d", other, got)
+		}
+	}
 	sfu.participants = []*livekit.ParticipantInfo{{Identity: credential.ID, State: livekit.ParticipantInfo_ACTIVE}}
 	service.reconcile(t.Context(), id, room)
 	if rooms := service.Rooms(); len(rooms) != 1 || len(rooms[0].Participants) != 1 || rooms[0].Participants[0] != "alice" {
@@ -116,7 +135,7 @@ func TestVoiceAdmissionAndRevocation(t *testing.T) {
 		t.Fatalf("a second signed-in account could not join the same room: %v", err)
 	}
 	active[alice.Session] = false
-	if got := request(credential.Token, app.String()); got != http.StatusForbidden || upstreamRequests.Load() != 1 {
+	if got := request(credential.Token, app.String()); got != http.StatusForbidden || upstreamRequests.Load() != 3 {
 		t.Fatalf("expected signed-out signaling to fail before contacting upstream, got %d", got)
 	}
 	service.reconcile(t.Context(), id, room)

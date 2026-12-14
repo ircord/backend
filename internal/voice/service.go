@@ -429,42 +429,60 @@ func (s *Service) reconcile(ctx context.Context, id string, room *roomState) boo
 	return changed
 }
 
+// desktopOrigins are the desktop app's own webview origins: tauri://localhost
+// on macOS and Linux, http://tauri.localhost on Windows. Its voice client
+// signals from there rather than from the server's origin.
+var desktopOrigins = map[string]bool{"tauri://localhost": true, "http://tauri.localhost": true}
+
 // Signal is the sole public LiveKit entry point. The token identifies a live
 // reservation whose room and login session must still be valid.
 func (s *Service) Signal(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	origin := r.Header.Get("Origin")
-	switch origin {
-	case s.origin:
+	desktop := desktopOrigins[origin]
+	switch {
+	case origin == s.origin:
 		w.Header().Set("Access-Control-Allow-Origin", origin)
 		w.Header().Add("Vary", "Origin")
-	case "":
+	case origin == "" || desktop:
 	default:
 		http.Error(w, "Origin rejected.", http.StatusForbidden)
 		return
 	}
+	// The desktop app's origin is accepted only with a valid voice token;
+	// without one it gets the same rejection as any other foreign origin.
+	reject := func(message string, status int) {
+		if desktop {
+			message, status = "Origin rejected.", http.StatusForbidden
+		}
+		http.Error(w, message, status)
+	}
 	query, parseErr := url.ParseQuery(r.URL.RawQuery)
 	tokens := query["access_token"]
 	if parseErr != nil || len(tokens) != 1 || len(tokens[0]) == 0 || len(tokens[0]) > 4096 {
-		http.Error(w, "Voice credential required.", http.StatusUnauthorized)
+		reject("Voice credential required.", http.StatusUnauthorized)
 		return
 	}
 	verifier, err := auth.ParseAPIToken(tokens[0])
 	if err != nil || verifier.APIKey() != s.key {
-		http.Error(w, "Voice credential rejected.", http.StatusUnauthorized)
+		reject("Voice credential rejected.", http.StatusUnauthorized)
 		return
 	}
 	_, grants, err := verifier.Verify(s.secret)
 	if err != nil || grants.Video == nil || !grants.Video.RoomJoin || grants.Video.RoomAdmin {
-		http.Error(w, "Voice credential rejected.", http.StatusUnauthorized)
+		reject("Voice credential rejected.", http.StatusUnauthorized)
 		return
 	}
 	s.mu.Lock()
 	current := s.identities[verifier.Identity()]
 	if current == nil || current.room != grants.Video.Room || !s.entitled(current) {
 		s.mu.Unlock()
-		http.Error(w, "Voice session ended.", http.StatusForbidden)
+		reject("Voice session ended.", http.StatusForbidden)
 		return
+	}
+	if desktop {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Add("Vary", "Origin")
 	}
 	if current.signals >= 3 {
 		s.mu.Unlock()
