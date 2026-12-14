@@ -22,6 +22,7 @@ import (
 	"ircord/backend/internal/irc"
 	"ircord/backend/internal/linkmedia"
 	"ircord/backend/internal/storage"
+	"ircord/backend/internal/voice"
 )
 
 type config struct {
@@ -37,6 +38,7 @@ type config struct {
 	webPush         bool
 	uploads         uploadLimits
 	fileHost        fileHostPolicy
+	voice           voice.Config
 	// passkeysOff says why passkeys are off, or is empty when they are on.
 	passkeysOff string
 }
@@ -182,6 +184,10 @@ func loadConfig() (config, error) {
 		return config{}, fmt.Errorf("IRCORD_PUBLIC_URL must be an HTTP(S) URL without credentials")
 	}
 	c.publicURL = publicURL
+	c.voice = voice.Config{
+		URL: os.Getenv("IRCORD_VOICE_URL"), Key: os.Getenv("IRCORD_VOICE_API_KEY"),
+		Secret: os.Getenv("IRCORD_VOICE_API_SECRET"), Channels: os.Getenv("IRCORD_VOICE_CHANNELS"),
+	}
 	switch env("IRCORD_FILE_STORAGE", "local") {
 	case "local":
 		c.blob = filehost.Local{Root: filepath.Join(c.dataDir, "uploads")}

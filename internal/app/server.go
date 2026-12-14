@@ -26,6 +26,7 @@ import (
 	"ircord/backend/internal/push"
 	"ircord/backend/internal/remotemedia"
 	"ircord/backend/internal/storage"
+	"ircord/backend/internal/voice"
 )
 
 func Run(ctx context.Context) error {
@@ -261,10 +262,28 @@ func Run(ctx context.Context) error {
 	}
 	router.Start()
 	defer router.Close()
-	app := api.New(manager, api.Options{Media: cfg.media, Store: store, Files: files, Emotes: catalog, RemoteMedia: remote, DisableCustomCSS: !cfg.customCSS, Push: pushes, Activity: router, Auth: sessions, Origins: cfg.origins, Admin: verifier, Build: buildinfo.Current(), Ergo: associated, PublicURL: publicURL.String(), FileHost: api.FileHostOptions{Serve: cfg.fileHost.serve, Accounts: cfg.fileHost.accounts}, NetworkMessageUploads: cfg.fileHost.messageUploads == messageUploadsNetwork})
+	voiceRooms, err := voice.New(cfg.voice, publicURL, manager.NotifyVoiceRoster, store.SessionActive)
+	if err != nil {
+		return err
+	}
+	if voiceRooms != nil {
+		var legacyScope string
+		if home := ircOptions.Home; home.ID != "" {
+			legacyScope = fmt.Sprintf("%s:%d/%t", strings.ToLower(home.Host), home.Port, home.TLS)
+		}
+		if err := voiceRooms.OpenCatalog(ctx, store, legacyScope); err != nil {
+			return fmt.Errorf("open voice channel catalog: %w", err)
+		}
+	}
+	app := api.New(manager, api.Options{Media: cfg.media, Store: store, Files: files, Emotes: catalog, RemoteMedia: remote, DisableCustomCSS: !cfg.customCSS, Push: pushes, Activity: router, Auth: sessions, Origins: cfg.origins, Admin: verifier, Build: buildinfo.Current(), Ergo: associated, PublicURL: publicURL.String(), FileHost: api.FileHostOptions{Serve: cfg.fileHost.serve, Accounts: cfg.fileHost.accounts}, NetworkMessageUploads: cfg.fileHost.messageUploads == messageUploadsNetwork, Voice: voiceRooms})
 	server := &http.Server{Addr: cfg.listen, Handler: app.Handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 90 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 32768}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	if voiceRooms != nil {
+		voiceDone := make(chan struct{})
+		go func() { defer close(voiceDone); voiceRooms.Run(ctx) }()
+		defer func() { stop(); <-voiceDone }()
+	}
 	// A pending credential change can wait on Ergo even when IRCord is ready to serve.
 	recoveryDone := make(chan struct{})
 	defer func() { stop(); <-recoveryDone }()

@@ -279,3 +279,37 @@ func TestLateIndependentMigrationRunsAfterHigherVersion(t *testing.T) {
 		t.Fatal("missing older migration did not run", exists, err)
 	}
 }
+
+// A database from the voice branch recorded version 44 for the voice room
+// catalog, so the remote media migration at 44 never ran there.
+func TestRemoteMediaRepairedAfterVoiceBranchTookVersion44(t *testing.T) {
+	dir := t.TempDir()
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.DB.Exec("DROP TABLE remote_media; DELETE FROM goose_db_version WHERE version_id=54"); err != nil {
+		t.Fatal(err)
+	}
+	var recorded int
+	if err = store.DB.QueryRow("SELECT count(*) FROM goose_db_version WHERE version_id=44").Scan(&recorded); err != nil || recorded != 1 {
+		t.Fatal("version 44 should stay recorded", recorded, err)
+	}
+	if err = store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, name := range []string{"remote_media", "remote_media_accessed"} {
+		var exists int
+		if err = store.DB.QueryRow("SELECT count(*) FROM sqlite_master WHERE name=?", name).Scan(&exists); err != nil || exists != 1 {
+			t.Fatal("repair did not create", name, exists, err)
+		}
+	}
+	if _, err = store.DB.Exec("INSERT INTO remote_media(key,url,kind) VALUES('k','https://example.com/a.png','avatar')"); err != nil {
+		t.Fatal(err)
+	}
+}
