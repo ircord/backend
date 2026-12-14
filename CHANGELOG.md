@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.17.0 — 2026-12-14
+
 ### New
 
 - Signed-in accounts can join server-wide voice channels.
