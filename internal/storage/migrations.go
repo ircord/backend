@@ -17,7 +17,7 @@ import (
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-const schemaVersion = 53
+const schemaVersion = 54
 
 func (s *Store) migrate(dir string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -67,7 +67,9 @@ func (s *Store) migrate(dir string) error {
 			goose.NewGoMigration(39, &goose.GoFunc{RunTx: addReadBoundaries}, nil),
 			goose.NewGoMigration(40, &goose.GoFunc{RunTx: addLinkMediaEviction}, nil),
 			goose.NewGoMigration(42, &goose.GoFunc{RunTx: addOutboxDelivery}, nil),
-			goose.NewGoMigration(43, &goose.GoFunc{RunTx: bindOutboxRoutes}, nil)))
+			goose.NewGoMigration(43, &goose.GoFunc{RunTx: bindOutboxRoutes}, nil),
+			// The voice branch used version 44 before remote media took it.
+			goose.NewGoMigration(54, &goose.GoFunc{RunTx: repairRemoteMedia}, nil)))
 	if err != nil {
 		return err
 	}
@@ -94,6 +96,18 @@ func addOutboxDelivery(ctx context.Context, tx *sql.Tx) error {
 
 func bindOutboxRoutes(ctx context.Context, tx *sql.Tx) error {
 	return addMissingColumn(ctx, tx, "outbox", "route_key", "TEXT NOT NULL DEFAULT ''")
+}
+
+// A database from the voice branch recorded version 44 for its room catalog,
+// so goose never applied the remote media migration that also uses 44. Run
+// that migration's statements again; they create nothing that already exists.
+func repairRemoteMedia(ctx context.Context, tx *sql.Tx) error {
+	base, err := migrationFiles.ReadFile("migrations/00044_remote_media.sql")
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, string(base))
+	return err
 }
 
 // Legacy databases can contain newer columns without a migration ledger.
